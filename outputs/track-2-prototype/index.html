@@ -1,0 +1,643 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>트랙 2 · 유튜브 댓글 대시보드</title>
+<style>
+  :root { color-scheme: light; --bg:#eef1f6; --white:#fff; --ink:#172334; --muted:#556475; --line:#cdd5df; --soft:#f4f6f9; --accent:#26466f; --selected:#ecf3fd; }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  .visually-hidden { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 "Malgun Gothic", "맑은 고딕", system-ui, sans-serif; }
+  button, input, textarea { font:inherit; }
+  button { min-height:43px; padding:0 18px; border:1px solid var(--line); border-radius:6px; background:var(--white); color:var(--accent); font-weight:700; cursor:pointer; }
+  button:hover:not(:disabled) { background:var(--selected); }
+  :is(button, input, textarea, a, summary):focus-visible { outline:3px solid #4b7ab3; outline-offset:3px; }
+  button:disabled { color:var(--muted); background:var(--soft); cursor:default; }
+  button.primary:not(:disabled) { background:var(--accent); color:var(--white); border-color:var(--accent); }
+  button.primary:hover:not(:disabled) { background:#193557; }
+  button.text-button { border:0; padding:0 4px; min-height:32px; font-size:14px; }
+  button.recommend-button { min-height:32px; padding-inline:10px; font-size:14px; }
+  .wrap { display:grid; grid-template-columns:minmax(0,1fr); min-height:100vh; min-height:100dvh; padding:12px clamp(8px,1.6%,24px); }
+  main { --section-gap:clamp(10px,2dvh,22px); container:dashboard / inline-size; display:flex; flex-direction:column; gap:var(--section-gap); padding:clamp(10px,1.5%,20px); border:1px solid var(--line); border-radius:9px; background:var(--white); }
+  h1, h2, h3, p { margin:0; }
+  h1 { font-size:clamp(20px,2cqi,27px); }
+  h3 { font-size:17px; }
+  .screen { min-width:0; border-top:1px solid var(--line); padding-top:10px; }
+  .badge { padding:3px 11px; border:1px solid var(--line); border-radius:20px; background:var(--soft); color:var(--muted); font-size:14px; font-weight:700; white-space:nowrap; }
+  .badge.ready { background:var(--selected); color:var(--accent); }
+  .video-card, .panel { min-width:0; border:1px solid var(--line); border-radius:7px; }
+  .thumb { display:block; width:100%; aspect-ratio:16/9; border:1px solid var(--line); border-radius:4px; object-fit:cover; background:#e4e9f0; }
+  iframe.thumb { height:auto; min-height:200px; }
+  .video-name { display:block; font-size:15px; }
+  .video-choice { display:grid; grid-template-columns:clamp(4.75rem,28%,7.5rem) minmax(0,1fr); align-items:center; gap:10px; padding:8px; cursor:pointer; }
+  .video-choice:hover, .video-choice:has(input:checked) { border-color:var(--accent); background:var(--selected); }
+  .video-choice-info { display:flex; align-items:flex-start; gap:8px; }
+  .video-choice-info input { flex:none; margin:5px 0 0; }
+  .sub { font-size:14px; color:var(--muted); }
+  .empty { padding:10px 12px; border:1px solid var(--line); border-radius:7px; background:var(--soft); color:var(--muted); }
+  .empty .text-button { margin-top:4px; }
+  #video-status:not(.visually-hidden) { margin-bottom:8px; }
+  .caption-form { display:grid; justify-items:start; gap:8px; margin-top:8px; }
+  .caption-form textarea { display:block; width:100%; min-height:6em; resize:vertical; padding:8px; border:1px solid var(--line); border-radius:5px; }
+  .video-import { margin-top:8px; }
+  .video-import summary { color:var(--accent); font-size:14px; font-weight:700; cursor:pointer; }
+  .video-import form { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px 8px; margin-top:8px; }
+  .video-import input { min-width:0; padding:6px 8px; border:1px solid var(--line); border-radius:5px; }
+  .video-import label, #video-import-status { grid-column:1 / -1; }
+  #video-import-status:empty { display:none; }
+  #screen-2 { container:review / inline-size; }
+  .review-grid { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; align-items:start; }
+  .selected-card { display:grid; grid-template-columns:clamp(5.25rem,24%,8rem) minmax(0,1fr); align-items:center; gap:8px; padding:8px; }
+  .selected-card:has(iframe) { grid-template-columns:minmax(0,1fr); }
+  .media-actions { display:flex; align-items:center; flex-wrap:wrap; gap:4px 8px; }
+  .media-actions a { display:inline-flex; align-items:center; min-height:32px; }
+  input { accent-color:var(--accent); }
+  .panel { padding:10px 12px; }
+  .row { display:flex; justify-content:space-between; gap:4px 10px; align-items:center; flex-wrap:wrap; margin-bottom:6px; }
+  .app-heading, .draft-actions { margin-bottom:0; }
+  .field { font-size:14px; font-weight:700; color:var(--muted); }
+  #issue { font-weight:700; margin:2px 0 8px; }
+  .excerpt, .draft { border:1px solid var(--line); border-radius:5px; padding:6px 12px; overflow-wrap:anywhere; }
+  .excerpt { background:var(--soft); margin-bottom:8px; }
+  .excerpt .field { color:var(--accent); margin:0; }
+  .draft { margin-bottom:4px; }
+  .draft-choices { min-width:0; margin:0; padding:0; border:0; }
+  .draft-choices legend { padding:0; font-weight:700; }
+  .draft-choice { display:grid; grid-template-columns:auto minmax(0,1fr); gap:2px 8px; cursor:pointer; }
+  .draft-choice:has(input:checked) { border-color:var(--accent); background:var(--selected); }
+  .draft-choice input { align-self:center; margin:0; }
+  .draft-choice #draft, .draft-choice .alternative-text { grid-column:2; }
+  .draft-options { margin:5px 0; }
+  .draft-options summary, .source-quote summary { color:var(--accent); font-size:14px; font-weight:700; cursor:pointer; }
+  .draft-options label:first-child { margin-top:5px; }
+  .draft-choice:has(input:disabled) { cursor:default; }
+  .post-note { margin-bottom:8px; }
+  .posting-summary { margin-bottom:0; font-size:14px; }
+  .profile-choice { display:flex; align-items:center; flex-wrap:wrap; gap:4px 8px; }
+  .profile-choice select { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:5px; padding:4px; }
+  #chrome-input-status:empty { display:none; }
+  #post-preview { margin-bottom:8px; }
+  #post-title { margin-top:2px; font-weight:700; }
+  #screen-3 .draft { background:var(--soft); margin:4px 0 0; }
+  .phases { display:flex; flex-wrap:wrap; gap:2px 16px; list-style:circle; padding-left:16px; margin:6px 0 0; color:var(--muted); font-size:13px; }
+  .phases [aria-current] { color:var(--accent); font-weight:700; list-style:disc; }
+  .history-panel { flex:1 0 auto; }
+  .history-panel:has(.table-wrap[hidden]) { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; }
+  .history-panel h3 { font-size:16px; }
+  .table-wrap { overflow-x:auto; }
+  td { vertical-align:top; overflow-wrap:anywhere; }
+  td:first-child,td:nth-child(3) { white-space:nowrap; }
+  table { border-collapse:collapse; width:100%; font-size:13px; text-align:left; }
+  th { color:var(--muted); }
+  th, td { padding:3px 6px 3px 0; }
+  tr > :last-child { min-width:106px; }
+  thead { border-bottom:1px solid var(--line); }
+  .workspace { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; gap:var(--section-gap); word-break:keep-all; overflow-wrap:anywhere; }
+  .screen h2 { display:flex; align-items:center; gap:8px; font-size:20px; }
+  .screen h2 small { color:var(--accent); font-size:14px; }
+  #post { width:100%; margin-top:8px; }
+  @container dashboard (min-width:44rem) {
+    .workspace { grid-template-areas:"video review" "post review"; grid-template-columns:minmax(15rem,3fr) minmax(0,7fr); column-gap:clamp(12px,1.3cqi,24px); grid-template-rows:auto 1fr; }
+    #screen-1 { grid-area:video; }
+    #screen-2 { grid-area:review; }
+    #screen-3 { grid-area:post; }
+    @media (min-height:52rem) {
+      .workspace:has(#selected-card[hidden]) .video-choice { grid-template-columns:minmax(0,1fr); }
+      .workspace:has(#selected-card[hidden]) #video-thumb { width:min(100%, 34dvh, 22rem); }
+      .history-panel:has(.table-wrap[hidden]) { display:grid; grid-template-rows:auto minmax(min-content,1fr); background:var(--soft); }
+      #history-empty { align-self:center; justify-self:center; }
+    }
+    @container review (min-width:40rem) {
+      .review-grid:has(#selected-card:not([hidden])) { grid-template-columns:minmax(0,6fr) minmax(0,7fr); }
+      .selected-card { grid-template-columns:minmax(0,1fr); }
+    }
+  }
+  @container dashboard (max-width:38rem) {
+    button.text-button, button.recommend-button, .media-actions a { min-height:44px; }
+    .history-panel thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+    .history-panel tbody,.history-panel table { display:block; }
+    .history-panel tbody tr { display:grid; gap:4px; padding:10px 0; border-top:1px solid var(--line); }
+    .history-panel td { display:grid; grid-template-columns:4em minmax(0,1fr); white-space:normal; }
+    .history-panel td::before { content:attr(data-label); color:var(--muted); font-weight:700; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <main>
+    <header class="row app-heading">
+      <h1>유튜브 댓글 대시보드</h1>
+      <span class="badge">모의 실행</span>
+    </header>
+    <div class="workspace">
+
+    <section id="screen-1" class="screen" aria-labelledby="stage-1-title">
+      <div class="row">
+        <h2 id="stage-1-title"><small>01</small>추천 영상</h2>
+        <button id="recommend-video" class="recommend-button" aria-controls="recommended-video" disabled>새 영상 추천</button>
+      </div>
+      <div class="work-body">
+      <p id="video-status" class="sub" role="status">추천 영상을 불러오는 중…</p>
+      <div id="recommended-video" class="video-grid" role="radiogroup" aria-label="댓글을 달 영상" hidden>
+        <label class="video-card video-choice">
+          <img id="video-thumb" class="thumb" src="wireframe-thumbnail.png" alt="">
+          <span class="video-choice-info">
+            <input id="select-video" type="radio" name="video">
+            <span><strong class="video-name" id="video-title"></strong><span id="video-meta" class="sub"></span></span>
+          </span>
+        </label>
+      </div>
+      <details id="video-import-details" class="video-import">
+        <summary>유튜브 링크로 불러오기</summary>
+        <form id="video-import-form">
+          <label for="video-url" class="field">유튜브 영상 링크</label>
+          <input id="video-url" type="text" inputmode="url" maxlength="2048" required>
+          <button id="import-video" type="submit">불러오기</button>
+          <p id="video-import-status" class="sub" role="status"></p>
+        </form>
+      </details>
+      </div>
+    </section>
+
+    <section id="screen-2" class="screen" aria-labelledby="stage-2-title">
+      <div class="row"><h2 id="stage-2-title"><small>02</small>초안 검토</h2></div>
+      <div class="work-body"><div class="review-grid">
+        <div id="selected-card" class="video-card selected-card" hidden>
+          <div id="review-media"><img id="review-thumb" class="thumb" src="wireframe-thumbnail.png" alt=""></div>
+          <div class="media-actions">
+            <button id="play-video" class="text-button" aria-controls="review-media">영상 재생</button>
+            <a id="watch-original" class="sub" target="_blank" rel="noopener noreferrer">유튜브에서 열기 ↗</a>
+          </div>
+        </div>
+        <div>
+          <div id="draft-state" class="empty">
+            <p id="draft-empty" role="status">추천 영상을 선택하면 초안을 생성합니다.</p>
+            <button id="draft-retry" class="text-button" hidden>초안 생성 다시 시도</button>
+          </div>
+          <div id="draft-panel" class="panel" hidden>
+            <div class="row"><h3>영상 속 고민</h3><span class="badge ready">초안 준비됨</span></div>
+            <p id="issue"></p>
+            <div class="excerpt">
+              <p id="evidence-time" class="field"></p>
+              <p id="evidence"></p>
+              <details id="source-quote" class="source-quote sub" hidden>
+                <summary>원문 보기</summary>
+                <p id="evidence-original" dir="auto"></p>
+              </details>
+              <p id="speech-note" class="sub" hidden>AI가 받아쓴 발언과 시점은 영상에서 확인해 주세요.</p>
+            </div>
+            <fieldset id="draft-choices" class="draft-choices">
+              <legend>댓글 초안</legend>
+              <label class="draft draft-choice">
+                <input id="recommended-draft" type="radio" name="draft-option">
+                <span><strong>추천 초안</strong></span>
+                <span id="draft"></span>
+              </label>
+              <details id="draft-alternatives" class="draft-options">
+                <summary id="draft-options-label"></summary>
+                <div id="draft-options"></div>
+              </details>
+            </fieldset>
+            <div class="row draft-actions"><button id="regenerate" class="text-button">초안 다시 생성</button><span id="character-count" class="sub"></span></div>
+            <button id="caption-manual" class="text-button" aria-controls="caption-form" aria-expanded="false" hidden>자막 직접 입력</button>
+          </div>
+          <form id="caption-form" class="caption-form" hidden>
+            <label for="caption-text" class="field">유튜브 자막</label>
+            <p class="sub" id="caption-help">영상 설명의 ‘스크립트 표시’에서 관련 구간을 복사하거나 보유한 자막을 붙여넣으세요. 시간을 함께 넣으면 근거 장면부터 확인할 수 있습니다.</p>
+            <textarea id="caption-text" aria-describedby="caption-help" rows="4" maxlength="18000" required></textarea>
+            <button id="generate-from-caption" type="submit">초안 생성</button>
+          </form>
+        </div>
+      </div>
+      </div>
+    </section>
+
+    <section id="screen-3" class="screen" aria-labelledby="stage-3-title">
+      <div class="row"><h2 id="stage-3-title" ><small>03</small>댓글 달기</h2><span id="daily-count" class="badge">오늘 0 / 10건</span></div>
+      <p class="sub post-note" id="post-note">크롬 테스트는 댓글 입력까지만 진행합니다.</p>
+      <div class="work-body panel">
+        <div id="post-preview" hidden>
+          <p id="post-caption" class="field">게시할 댓글</p>
+          <p id="post-title" class="sub"></p>
+          <p id="post-draft" class="draft"></p>
+        </div>
+        <div class="row posting-summary">
+          <div class="profile-choice">
+            <label class="sub" for="chrome-profile">크롬 프로필</label>
+            <select id="chrome-profile" aria-describedby="post-note" disabled>
+              <option value="">프로필 선택</option>
+              <option value="youtube1">유튜브1</option>
+            </select>
+          </div>
+          <span id="post-status" class="badge ready" role="status">영상 선택 대기</span>
+        </div>
+        <button id="chrome-input" class="text-button" hidden disabled>크롬 초안 입력 테스트</button>
+        <p id="chrome-input-status" class="sub" role="status"></p>
+        <ol class="phases" aria-label="실행 단계" hidden><li>프로필 열기</li><li>댓글 입력</li><li>게시 완료</li></ol>
+        <button id="view-comment" class="text-button" aria-controls="comment-receipt" aria-expanded="false" hidden>댓글 보기</button>
+        <p id="comment-receipt" class="sub" hidden></p>
+        <button id="post" class="primary" aria-describedby="post-note" disabled>댓글 달기</button>
+      </div>
+    </section>
+    </div>
+      <div class="panel history-panel"><h3>게시 이력</h3><div id="history-table" class="table-wrap" hidden>
+        <table aria-label="모의 게시 이력"><thead><tr><th scope="col">시간</th><th scope="col">영상</th><th scope="col">프로필</th><th scope="col">댓글</th><th scope="col">결과</th></tr></thead><tbody id="history"></tbody></table>
+      </div><p id="history-empty" class="sub">아직 게시한 댓글이 없습니다.</p></div>
+
+  </main>
+</div>
+<script>
+  const $ = id => document.getElementById(id);
+  const text = (id, value) => { $(id).textContent = value; };
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const watchUrl = seconds => `https://www.youtube.com/watch?v=${video.video_id}&t=${seconds}s`;
+  const postedDrafts = new Map();
+  const seenVideos = new Set();
+  const seenKey = 'track2-seen-videos';
+  let video, lastTranscript;
+  let drafts = [], draftChoice = 0, recommending = true, generating = false, posting = false, testingInput = false;
+
+  function readSeenVideos() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(seenKey) || '[]');
+      if (Array.isArray(saved)) {
+        saved.filter(id => typeof id === 'string' && /^[A-Za-z0-9_-]{11}$/.test(id)).forEach(id => seenVideos.add(id));
+      }
+    } catch {}
+  }
+
+  for (const id of ['video-thumb', 'review-thumb']) {
+    const thumb = $(id);
+    thumb.addEventListener('error', () => {
+      if (!thumb.src.endsWith('/wireframe-thumbnail.png')) thumb.src = 'wireframe-thumbnail.png';
+    });
+  }
+
+  function updateControls() {
+    const posted = postedDrafts.has(video?.video_id);
+    const busy = recommending || generating || posting || testingInput;
+    $('recommend-video').disabled = $('import-video').disabled = $('select-video').disabled = busy;
+    $('post').disabled = !drafts.length || busy || posted || postedDrafts.size >= 10;
+    $('draft-choices').disabled = $('regenerate').disabled = $('caption-manual').disabled = busy || posted;
+    $('generate-from-caption').disabled = $('draft-retry').disabled = busy;
+    $('chrome-profile').disabled = !drafts.length || busy || posted;
+    $('chrome-input').hidden = !$('chrome-profile').value || !drafts.length || posted;
+    $('chrome-input').disabled = $('chrome-profile').disabled || !$('chrome-profile').value;
+  }
+
+  function showRecommendation(recommended, label = '추천 영상') {
+    video = recommended;
+    seenVideos.add(video.video_id);
+    try { localStorage.setItem(seenKey, JSON.stringify([...seenVideos])); } catch {}
+    drafts = [];
+    $('chrome-profile').value = '';
+    text('chrome-input-status', '');
+    $('select-video').checked = false;
+    text('video-title', video.title);
+    text('video-meta', `${video.channel} · ${video.published}`);
+    $('video-thumb').src = $('review-thumb').src = `https://i.ytimg.com/vi/${video.video_id}/hqdefault.jpg`;
+    $('review-media').querySelector('iframe')?.remove();
+    $('review-thumb').hidden = $('recommended-video').hidden = false;
+    $('selected-card').hidden = $('post-preview').hidden = $('draft-panel').hidden = true;
+    $('view-comment').hidden = $('comment-receipt').hidden = $('draft-retry').hidden = $('caption-form').hidden = true;
+    $('caption-text').value = '';
+    lastTranscript = undefined;
+    $('draft-state').hidden = false;
+    text('draft-empty', '추천 영상을 선택하면 초안을 생성합니다.');
+    $('video-status').classList.add('visually-hidden');
+    text('video-status', `${label}: ${video.title}`);
+    setPhase(-1, '영상 선택 대기');
+    updateControls();
+  }
+
+  async function loadRecommendations() {
+    readSeenVideos();
+    try {
+      const response = await fetch('/api/videos');
+      if (!response.ok) throw new Error();
+      const videos = await response.json();
+      if (!videos.length) throw new Error();
+      videos.forEach(item => seenVideos.add(item.video_id));
+      showRecommendation(videos[0]);
+    } catch {
+      text('video-status', '추천 영상을 불러오지 못했습니다. 페이지를 새로고침해 주세요.');
+    } finally {
+      recommending = false;
+      updateControls();
+    }
+  }
+
+  async function findRecommendation() {
+    if ($('recommend-video').disabled) return;
+    recommending = true;
+    updateControls();
+    $('video-status').classList.remove('visually-hidden');
+    text('video-status', '최근 연애·궁합 영상을 찾는 중…');
+    readSeenVideos();
+    try {
+      const response = await fetch('/api/recommend', {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({seen:[...seenVideos]}),
+      });
+      const result = await response.json();
+      if (!response.ok) text('video-status', result.error);
+      else if (result.video && !seenVideos.has(result.video.video_id)) showRecommendation(result.video);
+      else text('video-status', '검색 결과에서 조건에 맞는 새 영상을 찾지 못했습니다.');
+    } catch {
+      text('video-status', '영상 검색 서버에 연결할 수 없습니다.');
+    } finally {
+      recommending = false;
+      updateControls();
+    }
+  }
+
+  async function importVideo(event) {
+    event.preventDefault();
+    if ($('import-video').disabled) return;
+    recommending = true;
+    updateControls();
+    text('video-import-status', '영상을 불러오는 중…');
+    let imported;
+    try {
+      const response = await fetch('/api/video', {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({url:$('video-url').value.trim()}),
+      });
+      const result = await response.json();
+      if (response.ok) imported = result.video;
+      else text('video-import-status', result.error);
+    } catch {
+      text('video-import-status', '영상 정보를 가져오지 못했습니다. 잠시 뒤 다시 시도해 주세요.');
+    } finally {
+      recommending = false;
+      updateControls();
+    }
+    if (imported) {
+      showRecommendation(imported, '불러온 영상');
+      text('video-import-status', '');
+      $('video-import-details').open = false;
+      $('select-video').checked = true;
+      selectVideo();
+    }
+  }
+
+  function playVideo(seconds) {
+    const frame = document.createElement('iframe');
+    frame.className = 'thumb';
+    frame.title = `${video.title} · 유튜브 플레이어`;
+    frame.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture';
+    frame.referrerPolicy = 'strict-origin-when-cross-origin';
+    frame.src = `https://www.youtube-nocookie.com/embed/${video.video_id}?start=${seconds}&autoplay=1&playsinline=1`;
+    $('review-media').querySelector('iframe')?.remove();
+    $('review-thumb').hidden = true;
+    $('review-media').append(frame);
+    frame.focus();
+  }
+
+  async function prepareDraft(refresh = false, transcript = lastTranscript) {
+    if (recommending || generating || posting || testingInput || postedDrafts.has(video.video_id)) return;
+    generating = true;
+    lastTranscript = transcript;
+    drafts = [];
+    text('chrome-input-status', '');
+    $('draft-state').hidden = false;
+    $('draft-panel').hidden = $('draft-retry').hidden = $('post-preview').hidden = $('caption-form').hidden = true;
+    text('draft-empty', video.needs_transcript && transcript === undefined
+      ? '영상 속 발화를 분석해 초안을 작성하는 중…'
+      : '자막에서 근거를 확인하고 초안을 작성하는 중…');
+    setPhase(-1, '초안 생성 중');
+    updateControls();
+
+    let result;
+    let errorMessage;
+    try {
+      const payload = {video_id:video.video_id, refresh};
+      if (transcript !== undefined) payload.transcript = transcript;
+      const response = await fetch('/api/drafts', {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(payload),
+      });
+      result = await response.json();
+      if (!response.ok) errorMessage = result.error;
+      else if (result.status !== 'ready') errorMessage = result.reason;
+    } catch {
+      errorMessage = '초안 생성 서버에 연결할 수 없습니다.';
+    } finally {
+      generating = false;
+    }
+    if (!result?.drafts?.length || errorMessage) {
+      text('draft-empty', errorMessage || '영상에서 확인할 수 있는 근거를 찾지 못했습니다.');
+      $('draft-retry').hidden = transcript !== undefined;
+      $('caption-form').hidden = !video.needs_transcript;
+      setPhase(-1, '초안 확인 필요');
+      updateControls();
+      return;
+    }
+
+    showDraft(result);
+  }
+
+  function showDraft(result) {
+    text('issue', result.issue);
+    const original = result.evidence.quote;
+    const korean = result.evidence.quote_ko || (/[가-힣]/.test(original) ? original : '');
+    text('evidence', korean || '한국어 번역을 불러오지 못했습니다.');
+    text('evidence-original', original);
+    $('evidence-original').lang = video.caption_language;
+    $('source-quote').hidden = korean === original;
+    $('source-quote').open = false;
+    const automatic = result.evidence.source === 'video_speech';
+    $('speech-note').hidden = !automatic;
+    const source = automatic ? '영상 발화 자동 분석' : '근거 자막';
+    const seconds = result.evidence.start_seconds;
+    text('evidence-time', source);
+    if (Number.isInteger(seconds)) {
+      const time = result.evidence.timestamp ?? [Math.floor(seconds / 60), seconds % 60]
+        .map(value => String(value).padStart(2, '0')).join(':');
+      $('watch-original').href = watchUrl(seconds);
+      if (video.embeddable === false) {
+        text('evidence-time', `${source} · ${time}`);
+      } else {
+        const play = document.createElement('button');
+        play.className = 'text-button';
+        play.textContent = `${source} · ${time}부터 재생`;
+        play.setAttribute('aria-controls', 'review-media');
+        play.addEventListener('click', () => playVideo(seconds));
+        $('evidence-time').replaceChildren(play);
+      }
+    }
+    drafts = result.drafts;
+    draftChoice = Math.max(0, drafts.indexOf(postedDrafts.get(video.video_id)));
+    $('recommended-draft').value = 0;
+    $('recommended-draft').checked = draftChoice === 0;
+    text('draft', drafts[0]);
+    const options = $('draft-options');
+    options.replaceChildren();
+    drafts.slice(1).forEach((draft, index) => {
+      const label = document.createElement('label');
+      label.className = 'draft draft-choice';
+      label.innerHTML = '<input type="radio" name="draft-option"><strong></strong><span class="alternative-text"></span>';
+      const input = label.querySelector('input');
+      input.value = index + 1;
+      label.querySelector('strong').textContent = `대안 ${index + 1}`;
+      label.querySelector('.alternative-text').textContent = draft;
+      options.append(label);
+      input.checked = draftChoice === index + 1;
+    });
+    $('draft-alternatives').hidden = drafts.length === 1;
+    $('draft-alternatives').open = draftChoice > 0;
+    text('draft-options-label', `다른 초안 ${options.children.length}개`);
+    $('draft-state').hidden = true;
+    $('draft-panel').hidden = false;
+    $('caption-manual').hidden = !video.needs_transcript;
+    $('caption-manual').setAttribute('aria-expanded', 'false');
+    renderPosting();
+    updateControls();
+  }
+
+  function selectVideo() {
+    $('selected-card').hidden = false;
+    $('play-video').hidden = video.embeddable === false;
+    $('watch-original').href = watchUrl(video.excerpt_start);
+    if (postedDrafts.has(video.video_id)) {
+      text('draft-empty', '이 영상은 이미 모의 게시했습니다.');
+      renderPosting();
+    } else {
+      prepareDraft(false);
+    }
+  }
+  $('recommend-video').addEventListener('click', findRecommendation);
+  $('video-import-form').addEventListener('submit', importVideo);
+  $('select-video').addEventListener('change', selectVideo);
+  $('play-video').addEventListener('click', () => playVideo(video.excerpt_start));
+  $('regenerate').addEventListener('click', () => prepareDraft(true));
+  $('draft-retry').addEventListener('click', () => prepareDraft(true));
+  $('caption-manual').addEventListener('click', () => {
+    const opening = $('caption-form').hidden;
+    $('caption-form').hidden = !opening;
+    $('caption-manual').setAttribute('aria-expanded', String(opening));
+    if (opening) $('caption-text').focus();
+  });
+  $('caption-form').addEventListener('submit', event => {
+    event.preventDefault();
+    prepareDraft(false, $('caption-text').value.trim());
+  });
+  $('draft-choices').addEventListener('change', event => {
+    draftChoice = Number(event.target.value);
+    text('chrome-input-status', '');
+    renderPosting();
+  });
+
+  async function testChromeInput() {
+    const profile = $('chrome-profile').value;
+    if (!profile || $('chrome-profile').disabled) return;
+    testingInput = true;
+    text('chrome-input-status', '유튜브1 창을 열고 초안을 입력하는 중…');
+    updateControls();
+    try {
+      const response = await fetch('/api/comment-input', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({profile, video_id:video.video_id, draft:drafts[draftChoice]}),
+      });
+      const result = await response.json();
+      text('chrome-input-status', result.status === 'entered'
+        ? '초안 입력 완료 · 게시 대기'
+        : result.message || result.error || '전용 크롬 창을 확인해 주세요.');
+    } catch {
+      text('chrome-input-status', '크롬 입력 서버에 연결하지 못했습니다.');
+    } finally {
+      testingInput = false;
+      updateControls();
+    }
+  }
+
+  $('chrome-profile').addEventListener('change', () => {
+    updateControls();
+    text('chrome-input-status', '');
+    testChromeInput();
+  });
+  $('chrome-input').addEventListener('click', testChromeInput);
+
+  function setPhase(index, label) {
+    text('post-status', label);
+    document.querySelector('.phases').hidden = index !== 0 && index !== 1;
+    document.querySelectorAll('.phases li').forEach((item, i) => {
+      if (i === index) item.setAttribute('aria-current', 'step');
+      else item.removeAttribute('aria-current');
+    });
+  }
+
+  function renderPosting() {
+    const postedDraft = postedDrafts.get(video.video_id);
+    const draft = postedDraft ?? drafts[draftChoice];
+    text('character-count', `${Array.from(draft).length} / 120자`);
+    text('post-title', video.title);
+    text('post-draft', draft);
+    const timestamp = draft.match(/^(\d+:[0-5]\d(?::[0-5]\d)?) /)?.[1];
+    if (timestamp) {
+      const seconds = timestamp.split(':').reduce((total, part) => total * 60 + Number(part), 0);
+      const link = document.createElement('a');
+      link.href = watchUrl(seconds);
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = timestamp;
+      link.setAttribute('aria-label', `${timestamp} 영상 구간 열기`);
+      $('post-draft').replaceChildren(link, draft.slice(timestamp.length));
+    }
+    const posted = Boolean(postedDraft);
+    text('daily-count', `오늘 ${postedDrafts.size} / 10건`);
+    $('post-preview').hidden = false;
+    text('post-caption', posted ? '모의 게시한 댓글' : '게시할 댓글');
+    setPhase(posted ? 2 : -1, posted ? '모의 게시 완료' : '게시 대기');
+    $('view-comment').hidden = !posted;
+    $('view-comment').setAttribute('aria-expanded', 'false');
+    $('comment-receipt').hidden = true;
+    if (posted) text('comment-receipt', `모의로 확인한 댓글: ${draft}`);
+  }
+
+  $('post').addEventListener('click', async () => {
+    if ($('post').disabled) return;
+    posting = true;
+    updateControls();
+    text('post-caption', '댓글 입력 · 모의');
+    text('post-draft', '');
+    setPhase(0, '프로필 여는 중 · 모의');
+    await wait(600);
+    setPhase(1, '댓글 입력 중 · 모의');
+    const draft = drafts[draftChoice];
+    const typed = document.createTextNode('');
+    $('post-draft').append(typed);
+    for (const { segment } of new Intl.Segmenter('ko', { granularity:'grapheme' }).segment(draft)) {
+      await wait(45);
+      typed.appendData(segment);
+    }
+    postedDrafts.set(video.video_id, draft);
+    const row = $('history').insertRow(0);
+    const time = new Intl.DateTimeFormat('ko-KR', { timeZone:'Asia/Seoul', hour:'2-digit', minute:'2-digit' }).format(new Date());
+    const headings = row.closest('table').tHead.rows[0].cells;
+    [time, video.title, '유튜브1', draft, '모의 게시 완료'].forEach((value, index) => {
+      const cell = row.insertCell();
+      cell.dataset.label = headings[index].textContent;
+      cell.textContent = value;
+    });
+    $('history-empty').hidden = true;
+    $('history-table').hidden = false;
+    posting = false;
+    renderPosting();
+    updateControls();
+  });
+
+  $('view-comment').addEventListener('click', () => {
+    $('comment-receipt').hidden = !$('comment-receipt').hidden;
+    $('view-comment').setAttribute('aria-expanded', String(!$('comment-receipt').hidden));
+  });
+  loadRecommendations();
+</script>
+</body>
+</html>

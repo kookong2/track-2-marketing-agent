@@ -1,0 +1,262 @@
+const assert = require('node:assert/strict');
+const { chromium } = require('playwright');
+const { enterDraft } = require('../outputs/track-2-agent/chrome_comment_input.cjs');
+
+(async () => {
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const errors = [];
+  try {
+    const page = await browser.newPage({ viewport: { width: 1320, height: 700 } });
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+    await page.route('https://www.youtube-nocookie.com/**', route => route.fulfill({ contentType:'text/html', body:'<title>Player fixture</title>' }));
+    await page.route('https://i.ytimg.com/**', route => route.fulfill({path:'outputs/track-2-prototype/wireframe-thumbnail.png'}));
+    const requests = [];
+    const chromeRequests = [];
+    await page.route('**/api/comment-input', route => {
+      chromeRequests.push(route.request().postDataJSON());
+      return route.fulfill({json:chromeRequests.length === 1
+        ? {status:'login_required', message:'열린 유튜브1 창에서 로그인한 뒤 입력 테스트를 다시 눌러 주세요.'}
+        : {status:'entered'}});
+    });
+    await page.route('**/api/video', route => {
+      const {url} = route.request().postDataJSON();
+      if (!url.startsWith('https://youtu.be/')) {
+        return route.fulfill({status:400,json:{error:'유튜브 동영상, Shorts 또는 공유 링크를 입력해 주세요.'}});
+      }
+      return route.fulfill({json:{video:{
+        video_id:'direct00001', title:'링크로 불러온 커플 상담', channel:'관계 이야기',
+        published:'2025.11.28', caption_language:'',excerpt_start:0,needs_transcript:true,embeddable:false,
+      }}});
+    });
+    const searches = [];
+    await page.route('**/api/recommend', route => {
+      const payload = route.request().postDataJSON();
+      searches.push(payload);
+      const video = [
+        {video_id:'newvid00001', title:'요즘 커플 궁합 이야기'},
+        {video_id:'newvid00002', title:'최근 연애 고민 상담'},
+      ].find(item => !payload.seen.includes(item.video_id));
+      return route.fulfill({json:{video:video ? {...video,channel:'관계 이야기',published:'2026.11.28',
+        caption_language:'',excerpt_start:0,needs_transcript:true} : null}});
+    });
+    const drafts = [
+      '7년을 함께했는데 결혼을 바라보는 마음은 다를 수 있다는 얘기가 남네요. 붉은실 운명원에서는 이런 관계의 궁합을 어떻게 풀어볼까요?',
+      '지금도 행복한데 결혼해야 하냐는 말에 두 사람이 보는 미래가 다르게 느껴졌어요. 붉은실 운명원의 궁합 풀이에서는 그런 차이를 어떻게 볼까요?',
+      '오래 만났기에 계속 기다려야 할지 어렵겠어요. 좋아하는 마음과 결혼에 대한 마음이 다른 관계를 붉은실 운명원에서는 어떻게 해석할까요?',
+    ].map(draft => `01:03 ${draft}`);
+    await page.route('**/api/drafts', route => {
+      const request = route.request();
+      assert.equal(request.method(), 'POST');
+      const payload = request.postDataJSON();
+      requests.push(payload);
+      if (['newvid00001','direct00001'].includes(payload.video_id)) {
+        if (payload.video_id === 'direct00001' && !payload.refresh && !payload.transcript) {
+          return route.fulfill({json:{status:'needs_review',reason:'영상 발언을 확인하지 못했습니다.',drafts:[]}});
+        }
+        return route.fulfill({json:{
+          status:'ready', issue:'두 사람의 궁합과 결혼 시기가 궁금하다.',
+          evidence:{source:payload.transcript ? 'caption' : 'video_speech', start_seconds:1369, timestamp:'22:49', quote:'궁합은 어떤가요?'},
+          drafts:['22:49 결혼 시기를 이야기하다 서로의 궁합을 묻는 장면이 인상적이네요. 붉은실 운명원에서는 이런 궁합을 어떻게 풀어볼까요?'],
+        }});
+      }
+      return route.fulfill({json:{
+        status:'ready', issue:'오래 만난 연인과 결혼에 대한 생각이 다르다.',
+        evidence:{source:'caption', start_seconds:63, timestamp:'01:03', quote:'Should I keep waiting?', quote_ko:'계속 기다려야 할까요?'},
+        drafts: requests.length === 1 ? drafts : drafts.slice().reverse(),
+      }});
+    });
+    const response = await page.goto('http://127.0.0.1:4187/index.html');
+    assert.equal(response.status(), 200, 'prototype page must be served');
+    await page.getByRole('radio', { name: /사유리 4년 간의 결혼 구애/ }).waitFor();
+
+    assert.equal(await page.locator('.workspace > section:visible').count(), 3);
+    const [first, review, post] = await Promise.all([1, 2, 3].map(index => page.locator(`#screen-${index}`).boundingBox()));
+    assert.equal(post.x, first.x);
+    assert.ok(post.y >= first.y + first.height);
+    assert.ok(review.x > first.x);
+    const button = text => page.getByRole('button', { name: text, exact: true });
+
+    assert.equal(await button('댓글 달기').isEnabled(), false);
+    assert.equal(await page.getByRole('table').isVisible(), false, 'empty history only shows the empty message');
+    assert.equal(await page.locator('.phases').isVisible(), false, 'posting steps take space only while posting');
+    await page.setViewportSize({ width: 1320, height: 900 });
+    const tallLayout = await page.evaluate(() => ({
+      bottomGap: innerHeight - document.querySelector('main').getBoundingClientRect().bottom,
+      historyGap: document.querySelector('.history-panel').getBoundingClientRect().top -
+        document.querySelector('.workspace').getBoundingClientRect().bottom,
+      thumbnailHeight: document.querySelector('#video-thumb').getBoundingClientRect().height,
+    }));
+    assert.ok(tallLayout.bottomGap >= 0 && tallLayout.bottomGap <= 16, 'outer panel reaches the bottom gutter');
+    assert.ok(tallLayout.historyGap >= 8 && tallLayout.historyGap <= 24, 'history stays close to the workspace');
+    await page.setViewportSize({ width: 1320, height: 700 });
+    const shortThumb = await page.locator('#video-thumb').boundingBox();
+    assert.ok(tallLayout.thumbnailHeight > shortThumb.height, 'taller windows show a larger recommendation preview before selection');
+    assert.equal(requests.length, 0, 'generation starts when the video is selected');
+    const firstVideo = page.getByRole('radio', { name: /사유리 4년 간의 결혼 구애/ });
+    await page.locator('#video-thumb').click();
+    assert.equal(await firstVideo.isChecked(), true, 'clicking the thumbnail selects its video');
+    await page.getByText('초안 준비됨').waitFor();
+    assert.ok((await page.locator('.workspace').boundingBox()).height < 550, 'desktop review and posting keep their compact sizing');
+    assert.equal(await page.locator('#watch-original').getAttribute('href'), 'https://www.youtube.com/watch?v=_Y2_l5AIMTE&t=63s');
+    assert.equal(await page.locator('#evidence').textContent(), '계속 기다려야 할까요?');
+    assert.equal(await page.locator('#evidence-original').isVisible(), false);
+    await page.getByText('원문 보기', {exact:true}).click();
+    assert.equal(await page.locator('#evidence-original').innerText(), 'Should I keep waiting?');
+    await page.setViewportSize({ width: 1600, height: 900 });
+    const wide = await Promise.all(['main', '#screen-1', '#screen-2'].map(selector => page.locator(selector).boundingBox()));
+    await page.setViewportSize({ width: 1920, height: 900 });
+    const wider = await Promise.all(['main', '#screen-1', '#screen-2'].map(selector => page.locator(selector).boundingBox()));
+    assert.ok(wider.every((box, index) => box.width > wide[index].width), 'all columns grow on a wider window');
+    const sidebarShare = ([, left, right]) => left.width / (left.width + right.width);
+    assert.ok(Math.abs(sidebarShare(wide) - sidebarShare(wider)) < 0.02, 'desktop proportions are stable');
+
+    await page.locator('main').evaluate(el => { el.style.inlineSize = '650px'; });
+    assert.equal(await page.locator('.workspace').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length), 1);
+    await page.locator('main').evaluate(el => { el.style.inlineSize = ''; });
+    await page.setViewportSize({ width: 520, height: 800 });
+    assert.ok((await page.locator('#review-thumb').boundingBox()).height < 100, 'small screens use a compact preview before play');
+    await page.setViewportSize({ width: 1320, height: 700 });
+    assert.equal(await firstVideo.isChecked(), true, 'resizing preserves the selected video');
+    assert.equal(requests.length, 1, 'resizing does not regenerate drafts');
+    await button('근거 자막 · 01:03부터 재생').click();
+    assert.match(await page.locator('#review-media iframe').getAttribute('src'), /embed\/_Y2_l5AIMTE\?start=63&/);
+    assert.equal(await page.getByRole('checkbox').count(), 0);
+    assert.equal(await button('댓글 달기').isEnabled(), true);
+    assert.equal(await page.getByText('아직 게시한 댓글이 없습니다.').isVisible(), true);
+    const candidates = page.getByRole('group', { name: '댓글 초안' });
+    const recommendedDraft = candidates.getByRole('radio', { name: /추천 초안/ });
+    assert.equal(await recommendedDraft.isChecked(), true);
+    assert.equal(await firstVideo.isChecked(), true);
+    const originalDraft = await page.locator('#draft').textContent();
+    await button('초안 다시 생성').click();
+    await page.getByText('초안 준비됨').waitFor();
+    assert.notEqual(await page.locator('#draft').textContent(), originalDraft);
+    assert.deepEqual(requests, [{video_id:'_Y2_l5AIMTE', refresh:false}, {video_id:'_Y2_l5AIMTE', refresh:true}]);
+    assert.equal(await recommendedDraft.isChecked(), true);
+    assert.equal(await button('댓글 달기').isEnabled(), true);
+    await page.getByText('다른 초안 2개', { exact: true }).click();
+    assert.equal(await candidates.getByRole('radio').count(), 3);
+    const alternative = candidates.getByRole('radio', { name: /대안 2/ });
+    await alternative.check();
+    const expected = await page.locator('#post-draft').innerText();
+    const chosen = await page.locator('#draft-options label').last().locator('.alternative-text').innerText();
+    assert.equal(expected, chosen);
+    assert.match(expected, /^01:03 /);
+    const timestampLink = page.locator('#post-draft').getByRole('link', { name:'01:03 영상 구간 열기' });
+    assert.equal(await timestampLink.getAttribute('href', { timeout:2000 }), 'https://www.youtube.com/watch?v=_Y2_l5AIMTE&t=63s');
+    await page.getByLabel('크롬 프로필', {exact:true}).selectOption('youtube1');
+    await page.getByText(/열린 유튜브1 창에서 로그인한 뒤/).waitFor();
+    assert.deepEqual(chromeRequests[0], {profile:'youtube1', video_id:'_Y2_l5AIMTE', draft:chosen});
+    await button('크롬 초안 입력 테스트').click();
+    await page.getByText('초안 입력 완료 · 게시 대기', {exact:true}).waitFor();
+    assert.deepEqual(chromeRequests[1], chromeRequests[0]);
+    assert.equal(await page.locator('#history tr').count(), 0);
+    await button('댓글 달기').click();
+    assert.equal(await page.locator('.phases').isVisible(), true);
+    await page.waitForFunction(() => document.querySelector('#post-draft').textContent.length > 0);
+    const partial = await page.locator('#post-draft').innerText();
+    assert.ok(expected.startsWith(partial) && partial.length < expected.length);
+    assert.equal(await page.locator('#history tr').count(), 0);
+    await page.getByText('모의 게시 완료', { exact: true }).first().waitFor();
+    assert.equal(await page.locator('#post-draft').innerText(), expected);
+    assert.equal(await page.locator('#history tr').count(), 1);
+    assert.equal(await page.getByRole('table').isVisible(), true);
+    assert.equal(await page.locator('#history tr td').nth(3).innerText(), chosen);
+    assert.equal(await button('댓글 달기').isEnabled(), false);
+
+    await button('새 영상 추천').click();
+    const replacement = page.getByRole('radio', {name:/요즘 커플 궁합 이야기/});
+    await replacement.waitFor();
+    assert.equal(await replacement.isChecked(), false);
+    assert.equal(requests.length, 2, 'changing the recommendation does not request generation');
+    assert.equal(await page.locator('#review-media iframe').count(), 0);
+    assert.equal(await page.locator('#draft-panel').isVisible(), false);
+    assert.equal(await button('댓글 달기').isEnabled(), false);
+    await replacement.check();
+    await page.getByText('초안 준비됨').waitFor();
+    assert.deepEqual(requests.at(-1), {video_id:'newvid00001',refresh:false});
+    assert.equal(await page.getByLabel('유튜브 자막', {exact:true}).isVisible(), false);
+    assert.equal(await button('영상 발화 자동 분석 · 22:49부터 재생').isVisible(), true);
+    assert.equal(await page.locator('#speech-note').isVisible(), true);
+    const transcript = '22:49\n저희 둘의 만약에 궁합은 어떤가요?';
+    await button('자막 직접 입력').click();
+    await page.getByLabel('유튜브 자막', {exact:true}).fill(transcript);
+    await button('초안 생성').click();
+    await page.getByText('초안 준비됨').waitFor();
+    assert.deepEqual(requests.at(-1), {video_id:'newvid00001',refresh:false,transcript});
+    assert.equal(await page.locator('#speech-note').isVisible(), false);
+    assert.equal(await page.locator('#watch-original').getAttribute('href'), 'https://www.youtube.com/watch?v=newvid00001&t=1369s');
+    assert.equal(await button('댓글 달기').isEnabled(), true);
+    assert.equal(await page.locator('#history tr').count(), 1);
+    await page.reload();
+    await button('새 영상 추천').click();
+    await page.getByRole('radio', {name:/최근 연애 고민 상담/}).waitFor();
+    assert.ok(searches.at(-1).seen.includes('newvid00001'), 'seen videos survive refresh');
+    await button('새 영상 추천').click();
+    await page.getByText(/조건에 맞는 새 영상을 찾지 못했습니다/).waitFor();
+    assert.equal(requests.length, 4, 'searching for new videos does not request draft generation');
+
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.getByText('유튜브 링크로 불러오기', {exact:true}).click();
+    const videoLink = page.getByRole('textbox',{name:'유튜브 영상 링크'});
+    await videoLink.fill('https://example.org/video');
+    await button('불러오기').click();
+    await page.getByText(/동영상, Shorts 또는 공유 링크/).waitFor();
+    assert.equal(await page.getByRole('radio',{name:/최근 연애 고민 상담/}).isVisible(), true);
+    await videoLink.fill('https://youtu.be/direct00001');
+    await button('불러오기').click();
+    await page.getByRole('radio',{name:/링크로 불러온 커플 상담/}).waitFor();
+    assert.equal(await page.getByRole('radio',{name:/링크로 불러온 커플 상담/}).isChecked(), true);
+    await page.getByText('영상 발언을 확인하지 못했습니다.').waitFor();
+    assert.deepEqual(requests.at(-1), {video_id:'direct00001',refresh:false});
+    assert.equal(await page.getByLabel('유튜브 자막',{exact:true}).isVisible(), true);
+    assert.equal(await button('댓글 달기').isEnabled(), false);
+    await button('초안 생성 다시 시도').click();
+    await page.getByText('초안 준비됨').waitFor();
+    assert.deepEqual(requests.at(-1), {video_id:'direct00001',refresh:true});
+    assert.equal(await page.locator('#watch-original').getAttribute('href'), 'https://www.youtube.com/watch?v=direct00001&t=1369s');
+    assert.equal(await button('영상 재생').isVisible(), false);
+    assert.equal(await page.locator('#evidence-time').textContent(), '영상 발화 자동 분석 · 22:49');
+    assert.equal(await page.locator('.workspace').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length), 1);
+    assert.equal(await page.locator('.workspace > section:visible').count(), 3);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    assert.deepEqual(errors, ['Failed to load resource: the server responded with a status of 400 (Bad Request)']);
+    await page.unroute('**/api/drafts');
+    await page.route('**/api/drafts', route => route.fulfill({
+      status:503, json:{error:'Gemini API 키를 설정해 미리보기 서버를 다시 시작해 주세요.'},
+    }));
+    await page.reload();
+    await firstVideo.check();
+    await page.getByText(/Gemini API 키를 설정/).waitFor();
+    assert.equal(await button('초안 생성 다시 시도').isVisible(), true);
+    assert.equal(await button('댓글 달기').isEnabled(), false);
+    assert.equal(await page.locator('#draft-panel').isVisible(), false);
+    const composer = await browser.newPage();
+    const testVideoId = '_Y2_l5AIMTE';
+    const testVideoUrl = `https://www.youtube.com/watch?v=${testVideoId}`;
+    await composer.route('https://www.youtube.com/**', route => route.fulfill({
+      contentType:'text/html',
+      body:`<ytd-masthead><button id="avatar-btn">테스트 계정</button></ytd-masthead>
+        <div style="height:1500px">추천 영상</div>
+        <ytd-comments style="display:block"><ytd-comments-header-renderer>
+          <button id="simplebox-placeholder" onclick="this.hidden=true;document.querySelector('#contenteditable-root').hidden=false">댓글 추가</button>
+          <div id="contenteditable-root" contenteditable="plaintext-only" aria-label="댓글 추가..." hidden></div>
+          <button id="submit-button" onclick="document.body.dataset.published='true'">게시</button>
+        </ytd-comments-header-renderer></ytd-comments>`,
+    }));
+    await composer.goto(testVideoUrl);
+    const editor = composer.locator('#contenteditable-root');
+    assert.deepEqual(await enterDraft(composer, testVideoId, chosen, 0), {status:'entered'});
+    assert.equal(await editor.innerText(), chosen);
+    assert.deepEqual(await enterDraft(composer, testVideoId, chosen, 0), {status:'entered'});
+    assert.match((await enterDraft(composer, testVideoId, `${chosen} 변경`, 0)).error, /작성 중인 내용/);
+    assert.equal(await editor.innerText(), chosen);
+    assert.equal(await composer.locator('body').getAttribute('data-published'), null);
+    await composer.locator('ytd-masthead').evaluate(node => {node.innerHTML = '<a href="https://accounts.google.com/">로그인</a>';});
+    assert.equal((await enterDraft(composer, testVideoId, chosen, 0)).status, 'login_required');
+    console.log('PASS: video and draft flow, isolated composer typing, profile selection, login feedback, and mock history');
+  } finally {
+    await browser.close();
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });

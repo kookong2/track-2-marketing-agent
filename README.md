@@ -1,0 +1,39 @@
+# 트랙 2 마케팅 에이전트
+
+유튜브 연애·궁합 영상의 맥락을 확인하고 댓글 초안을 검토하는 Windows용 로컬 대시보드입니다. 현재 버전은 **유튜브1의 실제 댓글란에 초안을 입력하는 단계**까지 지원합니다. 대시보드의 **댓글 달기**는 모의 동작입니다.
+
+## Windows에서 실행
+
+1. [Windows x64 설치 파일 다운로드](https://github.com/kookong2/track-2-marketing-agent/releases/download/v0.1.0/Track2MarketingAgent-0.1.0-win-x64.msi)를 선택하고 설치 파일을 실행합니다.
+2. 설치가 끝나면 바탕화면의 **트랙 2 마케팅 에이전트**를 엽니다. 콘솔에서 사용할 YouTube Data API 키와 Gemini API 키를 차례로 입력하면 대시보드가 열립니다. 키 입력은 가려지고 실행 중인 프로그램의 환경에만 유지됩니다. 키 입력을 건너뛰면 해당 키가 필요한 기능은 사용할 수 없습니다.
+3. `새 영상 추천` 또는 `유튜브 링크로 불러오기`로 영상을 고르고, 초안과 재생 근거를 확인합니다.
+4. 크롬 입력 테스트에는 Google Chrome이 필요합니다. 처음 한 번 시작 메뉴의 **트랙 2 유튜브1 로그인**을 실행해 과제용 YouTube 계정으로 로그인하고 그 창을 닫습니다. 대시보드에서 **크롬 프로필 → 유튜브1**을 선택하면 같은 프로필로 영상이 열리고 초안이 입력됩니다. [자세한 실행 안내](outputs/track-2-agent/README.md)
+
+대시보드 서버를 계속 사용하려면 실행 콘솔을 열어 두세요. 종료할 때는 콘솔에서 `Ctrl+C`를 누릅니다. 설치 파일에는 Python, Node.js, Playwright가 포함됩니다. 프로그램을 제거하려면 Windows 설정의 **설치된 앱**에서 `트랙 2 마케팅 에이전트`를 선택하세요.
+
+## 제작 의도
+
+영상 선택, 근거 확인, 댓글 입력을 한 화면에 두어 초안의 내용과 입력할 계정을 확인할 수 있게 했습니다. 근거 시점이 있는 초안은 시간 링크로 해당 장면을 열 수 있습니다. 전용 크롬 프로필로 계정 입력 테스트를 독립적으로 진행합니다.
+
+## 소스로 실행 및 테스트
+
+Python 3.13 이상, Node.js 24 이상 및 Google Chrome을 준비한 뒤 프로젝트 루트에서 실행합니다.
+
+```powershell
+npm ci
+.\Start-Track2.cmd
+```
+
+```powershell
+python -B -m unittest discover -s outputs/track-2-agent
+```
+
+대시보드 브라우저 테스트는 첫 콘솔에서 `python -B outputs/track-2-agent/preview_server.py --port 4187`을 실행한 뒤, 두 번째 콘솔에서 `node work/check_track2_prototype.cjs`를 실행합니다. 외부 기능은 테스트 응답으로 대체합니다.
+
+설치 파일을 다시 빌드하려면 Windows x64에서 Python, Node.js/npm, .NET SDK를 설치한 뒤 `python -B work/build_windows_release.py`를 실행합니다. 결과는 `dist/`에 생성됩니다.
+
+## 사용 기술 및 출처
+
+- [Python](https://www.python.org/)과 [Node.js](https://nodejs.org/)는 로컬 실행에, [Playwright](https://playwright.dev/)는 전용 Chrome 프로필에서 초안을 입력하는 데 사용합니다. 실행 패키지에 각 배포물의 라이선스 파일을 포함합니다.
+- 영상 검색과 메타데이터는 [YouTube Data API](https://developers.google.com/youtube/v3), 초안 생성은 [Gemini API](https://ai.google.dev/gemini-api/docs)를 사용합니다.
+- Windows 설치 파일은 [WiX Toolset](https://wixtoolset.org/)으로 빌드합니다.

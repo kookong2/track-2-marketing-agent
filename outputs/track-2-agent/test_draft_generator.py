@@ -1,0 +1,405 @@
+import io
+import json
+import os
+import unittest
+from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
+from http.client import HTTPConnection
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+from unittest.mock import patch
+from urllib.error import HTTPError
+
+from draft_generator import generate_draft, main, prepare_material
+from gemini_api import GeminiError, generate_gemini
+
+
+MATERIAL = {
+    "title": "오래 만난 사람과 결혼 고민",
+    "description": "7년 만난 두 사람이 결혼을 고민합니다.",
+    "captions": [{"id": "s01", "start_seconds": 42, "text": "지금도 행복한데 굳이 결혼해야 해?"}],
+    "comments": ["같은 방향을 보는 게 중요해요."],
+}
+READY = {
+    "status": "ready",
+    "issue": "오래 만난 연인과 결혼에 대한 생각이 다르다.",
+    "evidence": {"id": "s01", "quote": "지금도 행복한데 굳이 결혼해야 해?"},
+    "draft": "지금도 행복한데 굳이 결혼해야 하냐는 말이 남네요. 오래 만난 두 사람의 궁합을 붉은실 운명원에서는 어떻게 해석할지 궁금해요.",
+    "reason": "",
+}
+
+
+def gemini_response(result):
+    return io.BytesIO(json.dumps({"candidates": [{
+        "finishReason": "STOP",
+        "content": {"parts": [{"text": json.dumps(result, ensure_ascii=False)}]},
+    }]}).encode("utf-8"))
+
+
+@patch.dict(os.environ, {"GEMINI_MODEL": "gemini-3.8-flash"})
+class DraftGeneratorTests(unittest.TestCase):
+    def test_direct_video_link_accepts_youtube_urls_only(self):
+        from youtube_discovery import video_id_from_url
+
+        video_id = "iozLvLnuS0w"
+        for url in (f"https://www.youtube.com/watch?v={video_id}&t=53s",
+                    f"https://youtu.be/{video_id}?si=abc",
+                    f"m.youtube.com/shorts/{video_id}", f"https://youtube.com/live/{video_id}"):
+            self.assertEqual(video_id_from_url(url), video_id)
+        for url in (f"https://youtube.com.example.org/watch?v={video_id}",
+                    f"https://example.org@youtube.com/watch?v={video_id}",
+                    "https://www.youtube.com/playlist?list=PL123", "http://127.0.0.1:4188"):
+            with self.assertRaises(ValueError):
+                video_id_from_url(url)
+
+    def test_direct_lookup_accepts_an_older_public_video_outside_recommendations(self):
+        from youtube_discovery import lookup_video
+
+        item = {"id": "iozLvLnuS0w", "snippet": {
+            "title": "직접 불러온 영상", "channelTitle": "원본 채널", "publishedAt": "2025-01-01T00:00:00Z",
+        }, "contentDetails": {"caption": "true"}, "status": {"privacyStatus": "public", "embeddable": False}}
+        with patch.dict(os.environ, {"YOUTUBE_API_KEY": "test-key"}), \
+                patch("youtube_discovery.youtube_json", return_value={"items": [item]}) as send:
+            result = lookup_video("iozLvLnuS0w")
+            self.assertEqual(result["title"], "직접 불러온 영상")
+            self.assertTrue(result["needs_transcript"])
+            self.assertFalse(result["embeddable"])
+            self.assertEqual(send.call_args.args[1]["id"], "iozLvLnuS0w")
+            item["status"]["privacyStatus"] = "private"
+            self.assertIsNone(lookup_video("iozLvLnuS0w"))
+
+    def test_discovery_skips_seen_stale_irrelevant_and_captionless_videos(self):
+        from youtube_discovery import VideoDiscovery
+
+        now = datetime.now(timezone.utc)
+        ids = ["v" + str(index).zfill(10) for index in range(10)]
+
+        def video(index, title="커플 연애 상담", age=1, caption="true"):
+            return {"id": ids[index], "snippet": {
+                "title": title, "channelTitle": "채널", "publishedAt": (now - timedelta(days=age)).isoformat(),
+            }, "contentDetails": {"caption": caption}, "status": {"privacyStatus": "public", "embeddable": True}}
+
+        search = {"items": [{"id": {"videoId": item}} for item in ids[:6]]}
+        compatibility = {"items": [{"id": {"videoId": item}} for item in ids[6:]]}
+        details = {"items": [video(0), video(1, age=40), video(2, title="오늘의 주식 방송"),
+                             video(3, caption="false"), video(4, age=3), video(5, age=2)]}
+        other_details = {"items": [video(6, title="매운 음식과 맥주의 궁합"), video(7, title="베스티 연애의 조건 역주행"),
+                                   video(8, title="사주로 보는 커플 궁합", age=4),
+                                   video(9, title="연애와 성범죄의 법률 기준")]}
+        with patch.dict(os.environ, {"YOUTUBE_API_KEY": "test-key"}), \
+                patch("youtube_discovery.youtube_json", side_effect=[search, details, compatibility, other_details]) as request:
+            discovery = VideoDiscovery()
+            seen = {ids[0]}
+            self.assertEqual(discovery.recommend(seen)["video_id"], ids[5])
+            seen.add(ids[5])
+            self.assertEqual(discovery.recommend(seen)["video_id"], ids[4])
+            seen.add(ids[4])
+            self.assertEqual(discovery.recommend(seen)["video_id"], ids[8])
+            seen.add(ids[8])
+            self.assertIsNone(discovery.recommend(seen))
+            self.assertEqual(request.call_count, 4)
+            self.assertEqual([call.args[1]["q"] for call in request.call_args_list if call.args[0] == "search"], ["연애", "궁합"])
+            self.assertEqual(request.call_args_list[0].args[1]["videoCaption"], "closedCaption")
+
+    def test_discovery_checks_video_context_and_excludes_music(self):
+        from youtube_discovery import eligible_video
+
+        now = datetime.now(timezone.utc)
+        cutoff = now - timedelta(days=30)
+        for title, description, category, expected in (
+            ("처음 해보는 연애", "", "24", False),
+            ("연애 고민, 헤어져야 할까", "", "10", False),
+            ("연애 고민과 이별 [Official Audio]", "", "24", False),
+            ("연애 고민이 있는 밤", "Provided to YouTube by a record label", "22", False),
+            ("연애 플레이리스트", "실제 연애 고민 상담", "24", False),
+            ("새로운 만남 #연애", "남자친구와 자주 싸워요", "24", False),
+            ("서로 연락이 뜸해진 커플", "", "24", True),
+            ("연애기숙학교 4회", "첫 데이트에서 대화가 끊긴 커플의 고민", "24", True),
+            ("서로 맞는 인연인지 보는 사주 궁합", "", "22", True),
+        ):
+            with self.subTest(title=title, category=category):
+                item = {"id": "testvid0001", "snippet": {
+                    "title": title, "description": description, "categoryId": category,
+                    "publishedAt": (now - timedelta(days=1)).isoformat(),
+                }, "contentDetails": {"caption": "true"},
+                    "status": {"privacyStatus": "public", "embeddable": True}}
+                self.assertEqual(bool(eligible_video(item, cutoff, now)), expected)
+
+    def test_pasted_youtube_transcript_keeps_times_without_inventing_them(self):
+        from youtube_discovery import parse_transcript
+
+        self.assertEqual(parse_transcript("0:51\n지금도 행복한데 굳이 결혼해야 해?\n1:03 계속 기다려야 할까?"), [
+            {"id": "s1", "start_seconds": 51, "text": "지금도 행복한데 굳이 결혼해야 해?"},
+            {"id": "s2", "start_seconds": 63, "text": "계속 기다려야 할까?"},
+        ])
+        self.assertIsNone(parse_transcript("계속 기다려야 할까?")[0]["start_seconds"])
+        self.assertEqual(parse_transcript("00:51\n01:03"), [])
+
+    def test_multiple_drafts_share_verified_caption_and_drop_invalid_duplicates(self):
+        from draft_generator import generate_drafts
+
+        alternative = "7년째 함께했는데 결혼 이야기를 꺼낼 때마다 답이 달랐다는 부분이 남네요. 붉은실 운명원에서는 이런 관계의 궁합을 어떻게 볼까요?"
+        response = dict(READY, drafts=[READY["draft"], READY["draft"], alternative, "짧은 문장"])
+        with patch("gemini_api.urlopen", return_value=gemini_response(response)) as send:
+            result = generate_drafts(MATERIAL, lambda prompt, materials, schema:
+                                     generate_gemini(prompt, materials, schema, api_key="test-key"))
+
+        self.assertEqual(result["drafts"], [f"00:42 {READY['draft']}", f"00:42 {alternative}"])
+        self.assertEqual(result["evidence"]["start_seconds"], 42)
+        self.assertEqual(result["evidence"]["source"], "caption")
+        send.assert_called_once()
+        self.assertEqual(generate_drafts(dict(MATERIAL, captions=[]), lambda *_: response)["drafts"], [])
+        self.assertEqual(generate_drafts(MATERIAL, lambda *_: dict(response, drafts=["짧은 문장"]))["drafts"], [])
+
+    def test_candidate_timestamps_use_source_seconds_and_count_toward_length_limit(self):
+        from draft_generator import generate_drafts
+
+        for seconds, prefix in ((0, "00:00 "), (3723, "1:02:03 "), (None, "")):
+            with self.subTest(seconds=seconds):
+                material = dict(MATERIAL, captions=[dict(MATERIAL["captions"][0], start_seconds=seconds)])
+                generated = dict(READY, drafts=[f"55:55 {READY['draft']}", "가" * 117 + "운명원",
+                                               f"{READY['draft']} [상담 내용]"])
+                result = generate_drafts(material, lambda *_: generated)
+                self.assertEqual(result["drafts"][0], prefix + READY["draft"])
+                self.assertEqual(result["evidence"].get("timestamp"), prefix.strip() or None)
+                self.assertEqual(len(result["drafts"]), 2 if seconds is None else 1)
+
+    def test_preview_api_uses_and_caches_captions_per_recommended_video(self):
+        from preview_server import PreviewServer
+
+        result = dict(READY, drafts=[READY["draft"]], quote_ko="계속 기다려야 할까요?", evidence={
+            "id": "s02", "quote": "Should I keep waiting?",
+        })
+        with PreviewServer(0) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            http = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+            origin = f"http://127.0.0.1:{server.server_port}"
+
+            def request(refresh=False, source=origin, video_id="_Y2_l5AIMTE", **payload):
+                http.request("POST", "/api/drafts", json.dumps({"refresh": refresh, "video_id": video_id, **payload}),
+                             {"Origin": source, "Content-Type": "application/json"})
+                response = http.getresponse()
+                return response.status, json.loads(response.read())
+
+            try:
+                http.request("GET", "/api/videos")
+                response = http.getresponse()
+                self.assertEqual(response.status, 200)
+                videos = json.loads(response.read())
+                self.assertEqual([video["video_id"] for video in videos], ["_Y2_l5AIMTE", "y-_Vcxvt9cQ"])
+                with patch.dict(os.environ, {"GEMINI_API_KEY": ""}), patch("gemini_api.urlopen") as send:
+                    self.assertEqual(request(source="https://example.test")[0], 403)
+                    self.assertEqual(request(video_id="unknown")[0], 400)
+                    self.assertEqual(request()[0], 503)
+                    send.assert_not_called()
+                with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), \
+                        patch("gemini_api.urlopen", side_effect=lambda *_args, **_kw: gemini_response(result)) as send:
+                    status, first = request()
+                    self.assertEqual(status, 200)
+                    self.assertEqual(first["evidence"]["start_seconds"], 63)
+                    self.assertEqual(first["evidence"]["quote"], "Should I keep waiting?")
+                    self.assertEqual(first["evidence"]["quote_ko"], "계속 기다려야 할까요?")
+                    self.assertTrue(first["drafts"][0].startswith("01:03 "))
+                    self.assertEqual(request(), (200, first))
+                    send.assert_called_once()
+                    payload = json.loads(send.call_args.args[0].data)
+                    material = json.loads(payload["contents"][0]["parts"][0]["text"])
+                    self.assertEqual(material["captions"][1]["start_seconds"], 63)
+                    self.assertIn("Should I keep waiting?", material["captions"][1]["text"])
+                    self.assertEqual(request(refresh=True)[0], 200)
+                    self.assertEqual(send.call_count, 2)
+                other = dict(result, evidence={"id": "s01", "quote": "궁합은 어떤가요?"})
+                with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), \
+                        patch("gemini_api.urlopen", return_value=gemini_response(other)) as send:
+                    status, second = request(video_id="y-_Vcxvt9cQ")
+                    self.assertEqual(status, 200)
+                    self.assertEqual(second["evidence"]["start_seconds"], 1369)
+                    self.assertEqual(request(), (200, first))
+                    send.assert_called_once()
+                found = {"video_id": "newvid00001", "title": "커플 궁합 상담", "needs_transcript": True}
+                with patch.object(server.discovery, "recommend", return_value=found) as recommend:
+                    http.request("POST", "/api/recommend", '{"seen":["newvid00002"]}',
+                                 {"Origin": origin, "Content-Type": "application/json"})
+                    response = http.getresponse()
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(json.loads(response.read()), {"video": found})
+                    self.assertIn("newvid00002", recommend.call_args.args[0])
+                automatic = dict(result, evidence={"start_seconds": 61, "quote": "Should I keep waiting?"})
+                with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), \
+                        patch("gemini_api.urlopen", side_effect=lambda *_args, **_kw: gemini_response(automatic)) as send:
+                    status, draft = request(video_id=found["video_id"])
+                    self.assertEqual(status, 200)
+                    self.assertEqual(draft["evidence"], {
+                        "source": "video_speech", "quote": "Should I keep waiting?", "start_seconds": 61,
+                        "quote_ko": "계속 기다려야 할까요?", "timestamp": "01:01",
+                    })
+                    self.assertTrue(draft["drafts"][0].startswith("01:01 "))
+                    self.assertEqual(request(video_id=found["video_id"]), (200, draft))
+                    send.assert_called_once()
+                    parts = json.loads(send.call_args.args[0].data)["contents"][0]["parts"]
+                    self.assertEqual(parts[0]["fileData"]["fileUri"], "https://www.youtube.com/watch?v=newvid00001")
+                    self.assertEqual(request(video_id=found["video_id"], transcript="")[0], 400)
+                    self.assertEqual(request(video_id=found["video_id"], refresh=True)[0], 200)
+                    self.assertEqual(send.call_count, 2)
+                from_transcript = dict(result, evidence={"id": "s2", "quote": "Should I keep waiting?"})
+                with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), \
+                        patch("gemini_api.urlopen", return_value=gemini_response(from_transcript)) as send:
+                    status, draft = request(video_id=found["video_id"], transcript=(
+                        "0:51\nWe're happy now. Do we have to get married?\n1:03 Should I keep waiting?"
+                    ))
+                    self.assertEqual(status, 200)
+                    self.assertEqual(draft["evidence"]["start_seconds"], 63)
+                    self.assertEqual(draft["evidence"]["source"], "caption")
+                    self.assertEqual(draft["evidence"]["quote_ko"], "계속 기다려야 할까요?")
+                    send.assert_called_once()
+            finally:
+                http.close()
+                server.shutdown()
+                thread.join(timeout=3)
+
+    def test_automatic_drafts_require_a_timed_video_quote(self):
+        from draft_generator import generate_drafts
+
+        video = dict(MATERIAL, video_id="newvid00001", captions=[])
+        for evidence in ({"quote": "대화가 어렵네요."}, {"quote": "", "start_seconds": 0},
+                         {"quote": "대화가 어렵네요.", "start_seconds": -1},
+                         {"quote": "대화가 어렵네요.", "start_seconds": False}):
+            with self.subTest(evidence=evidence):
+                result = generate_drafts(video, lambda *_args, **_kw:
+                                         dict(READY, evidence=evidence, drafts=[READY["draft"]]), video_evidence=True)
+                self.assertEqual(result["status"], "needs_review")
+                self.assertEqual(result["drafts"], [])
+
+    def test_chrome_input_accepts_only_the_selected_profiles_generated_draft(self):
+        from preview_server import PreviewServer
+
+        video_id = "_Y2_l5AIMTE"
+        draft = "01:03 " + READY["draft"]
+        with PreviewServer(0) as server:
+            server.drafts[(video_id, "")] = {"status": "ready", "drafts": [draft]}
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            origin = f"http://127.0.0.1:{server.server_port}"
+
+            def send(origin=origin, **overrides):
+                body = {"profile": "youtube1", "video_id": video_id, "draft": draft, **overrides}
+                connection = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                try:
+                    connection.request("POST", "/api/comment-input", json.dumps(body),
+                                       {"Origin": origin, "Content-Type": "application/json"})
+                    response = connection.getresponse()
+                    return response.status, json.loads(response.read())
+                finally:
+                    connection.close()
+
+            try:
+                with patch.object(server, "chrome_input", create=True) as chrome_input:
+                    chrome_input.enter.return_value = {"status": "entered"}
+                    self.assertEqual(send(origin="https://example.net")[0], 403)
+                    self.assertEqual(send(profile="youtube2")[0], 400)
+                    self.assertEqual(send(draft="서버에서 생성하지 않은 입력")[0], 400)
+                    self.assertEqual(send(video_id="newvid00001")[0], 400)
+                    chrome_input.enter.assert_not_called()
+                    self.assertEqual(send(), (200, {"status": "entered"}))
+                    chrome_input.enter.assert_called_once_with(video_id, draft)
+            finally:
+                server.shutdown()
+                thread.join(timeout=3)
+
+    def test_gemini_request_returns_verified_text_and_original_timestamp(self):
+        with patch("gemini_api.urlopen", return_value=gemini_response(READY)) as send:
+            result = generate_draft(MATERIAL, lambda prompt, materials, schema:
+                                    generate_gemini(prompt, materials, schema, api_key="test-key"))
+
+        self.assertEqual(result["draft"], READY["draft"])
+        self.assertEqual(result["evidence"], {
+            "id": "s01", "quote": "지금도 행복한데 굳이 결혼해야 해?",
+            "source": "caption", "start_seconds": 42,
+        })
+        send.assert_called_once()
+        request = send.call_args.args[0]
+        self.assertEqual(request.full_url, "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent")
+        self.assertEqual(request.get_method(), "POST")
+        self.assertEqual(dict(request.header_items())["X-goog-api-key"], "test-key")
+        self.assertIsNone(request.headers.get("X-goog-api-key"))
+        payload = json.loads(request.data)
+        self.assertIn("붉은실 운명원", payload["systemInstruction"]["parts"][0]["text"])
+        self.assertEqual(json.loads(payload["contents"][0]["parts"][0]["text"])["captions"][0]["id"], "s01")
+        self.assertEqual(payload["generationConfig"]["responseMimeType"], "application/json")
+
+    def test_default_gemini_uses_flash_lite_at_minimal_thinking(self):
+        with patch.dict(os.environ, {}, clear=True), \
+                patch("gemini_api.urlopen", return_value=gemini_response(READY)) as send:
+            self.assertEqual(generate_gemini("prompt", MATERIAL, {}, api_key="test-key"), READY)
+
+        request = send.call_args.args[0]
+        self.assertTrue(request.full_url.endswith("/gemini-3.5-flash-lite:generateContent"))
+        config = json.loads(request.data)["generationConfig"]
+        self.assertEqual(config["thinkingConfig"], {"thinkingLevel": "MINIMAL"})
+
+    def test_fabricated_caption_or_viewer_comment_is_not_eligible_evidence(self):
+        for evidence in ({"id": "s01", "quote": "결혼은 무조건 해야 해"},
+                         {"id": "comment-1", "quote": "같은 방향을 보는 게 중요해요."}):
+            with self.subTest(evidence=evidence):
+                result = generate_draft(MATERIAL, lambda *_: dict(READY, evidence=evidence))
+                self.assertEqual(result["status"], "needs_review")
+                self.assertEqual(result["draft"], "")
+
+    def test_description_fallback_keeps_source_and_has_no_timestamp(self):
+        result = generate_draft(dict(MATERIAL, captions=[]), lambda *_: dict(READY, evidence={
+            "id": "description", "quote": "7년 만난 두 사람이 결혼을 고민합니다.",
+        }))
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(result["evidence"]["source"], "description")
+        self.assertIsNone(result["evidence"]["start_seconds"])
+
+    def test_comment_length_boundaries(self):
+        for length, status in [(39, "needs_review"), (40, "ready"), (120, "ready"), (121, "needs_review")]:
+            with self.subTest(length=length):
+                draft = "가" * (length - 3) + "운명원"
+                self.assertEqual(generate_draft(MATERIAL, lambda *_: dict(READY, draft=draft))["status"], status)
+
+    def test_link_and_hashtag_are_rejected(self):
+        for prohibited in (" example.com", " #궁합"):
+            with self.subTest(prohibited=prohibited):
+                result = generate_draft(MATERIAL, lambda *_: dict(READY, draft=READY["draft"] + prohibited))
+                self.assertEqual(result["status"], "needs_review")
+                self.assertEqual(result["draft"], "")
+
+    def test_unrelated_video_cannot_return_a_draft(self):
+        result = generate_draft(MATERIAL, lambda *_: dict(READY, status="off_topic", reason="주제가 다릅니다."))
+        self.assertEqual(result["status"], "off_topic")
+        self.assertEqual(result["draft"], "")
+
+    def test_duplicate_caption_ids_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "중복"):
+            prepare_material(dict(MATERIAL, captions=MATERIAL["captions"] * 2))
+
+    def test_quota_error_does_not_echo_response_or_key(self):
+        error = HTTPError("https://example.test", 429, "secret-response", {}, None)
+        with patch("gemini_api.urlopen", side_effect=error) as send:
+            with self.assertRaisesRegex(GeminiError, "429.*한도") as raised:
+                generate_gemini("prompt", MATERIAL, {}, api_key="test-key")
+        self.assertNotIn("secret-response", str(raised.exception))
+        self.assertNotIn("test-key", str(raised.exception))
+        send.assert_called_once()
+
+    def test_empty_gemini_result_is_reported(self):
+        with patch("gemini_api.urlopen", return_value=io.BytesIO(b'{"candidates":[]}')):
+            with self.assertRaisesRegex(GeminiError, "생성 결과"):
+                generate_gemini("prompt", MATERIAL, {}, api_key="test-key")
+
+    def test_preview_needs_no_key_and_makes_no_request(self):
+        with TemporaryDirectory() as path, patch.dict(os.environ, {}, clear=True), \
+                patch("gemini_api.urlopen") as send, redirect_stdout(io.StringIO()) as output:
+            sample = Path(path) / "video.json"
+            sample.write_text(json.dumps(MATERIAL, ensure_ascii=False), encoding="utf-8")
+            self.assertEqual(main([str(sample), "--preview"]), 0)
+            self.assertEqual(json.loads(output.getvalue())["material"]["title"], MATERIAL["title"])
+            send.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

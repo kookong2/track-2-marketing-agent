@@ -1,0 +1,59 @@
+# 트랙 2 Gemini 댓글 초안 생성기
+
+영상 자료를 JSON으로 입력하면 Gemini에서 **연애 고민 한 줄, 확인 가능한 근거, 한국어 댓글 초안**을 받아 검증합니다. 이 단계는 초안 생성기이며 유튜브 로그인이나 댓글 게시 기능을 포함하지 않습니다. Python 3 표준 라이브러리로 실행합니다.
+
+## 바로 실행하기
+
+이 폴더에서 로컬 서버를 시작합니다. **새 영상 추천**에는 YouTube Data API v3를 활성화한 Google Cloud 프로젝트의 API 키가 필요하고, **초안 생성**에는 Gemini 키가 필요합니다. 키는 현재 PowerShell 세션에 마스킹해서 입력합니다. [YouTube Data API 준비](https://developers.google.com/youtube/data/getting-started)
+
+```powershell
+$env:YOUTUBE_API_KEY = Read-Host 'YouTube Data API 키' -MaskInput
+$env:GEMINI_API_KEY = Read-Host 'Gemini API 키' -MaskInput
+python -B .\preview_server.py --port 4188
+```
+
+[로컬 대시보드](http://127.0.0.1:4188/index.html)에서 **새 영상 추천**을 누르면 최근 30일 내 공개 영상 중 자막이 있고 한국에서 재생할 수 있는 연애·궁합 후보를 최신순으로 찾습니다. 시제품에서 이미 표시한 영상 ID는 같은 브라우저에 저장해 이후 검색에서 제외합니다.
+
+추천 목록 밖의 영상은 **유튜브 링크로 불러오기**에 주소를 입력합니다. 한국에서 재생할 수 있는 공개 영상이라면 업로드 날짜에 관계없이 불러올 수 있으며, 일반 영상·Shorts·공유 링크를 지원합니다.
+
+추천을 선택하거나 링크로 영상을 불러오면 Gemini가 공개 영상의 발화를 바탕으로 한국어 초안을 최대 3개 작성합니다. **영상 발화 자동 분석**에 표시된 발언과 시점은 영상에서 확인할 수 있습니다. YouTube의 원본 자막 다운로드 API는 영상 편집 권한이 필요합니다. [Gemini 영상 분석](https://aistudio.google.com/docs/video-understanding#youtube) · [YouTube 자막 API](https://developers.google.com/youtube/data/reference/rest/v3/captions/download)
+
+자동 분석에 실패하면 자막 입력란이 열립니다. 초안이 생성된 뒤에도 **자막 직접 입력**으로 유튜브의 **스크립트 표시**에서 가져온 자막을 입력할 수 있습니다. 서버는 자동 분석과 직접 입력의 성공 결과를 각각 재사용하며, **초안 다시 생성**을 누르면 현재 방식으로 새로 호출합니다. **댓글 달기**는 모의로 동작합니다. [유튜브 스크립트 보기](https://support.google.com/youtube/answer/15930243?hl=ko)
+
+## 유튜브1 댓글 입력 테스트
+
+과제용 계정은 처음 한 번 일반 크롬 창에서 로그인합니다. 대시보드가 열어 둔 유튜브1 창을 닫고, Windows 파일 탐색기에서 [open-youtube1-login.cmd](./open-youtube1-login.cmd)를 더블클릭합니다. 열린 유튜브에서 과제용 계정으로 로그인한 뒤 그 창을 닫습니다. Google은 자동 제어 중인 브라우저에서 로그인을 제한할 수 있습니다. [Google 로그인 안내](https://support.google.com/accounts/answer/7675428?hl=ko)
+
+로컬 미리보기에서 초안을 생성한 다음 **크롬 프로필 → 유튜브1**을 선택합니다. 같은 전용 프로필로 선택한 영상이 열리고, 초안을 한 글자씩 댓글 입력란에 입력한 뒤 게시 직전에 멈춥니다. 이미 유튜브1을 선택했다면 **크롬 초안 입력 테스트**를 누릅니다. 입력란에 다른 글이 남아 있으면 열린 창에서 확인할 수 있습니다.
+
+전용 프로필은 `%LOCALAPPDATA%\Track2MarketingAgent\Chrome\youtube1`에 저장됩니다. 이 기능에는 Node.js, 설치된 Google Chrome과 Playwright가 필요합니다. Playwright를 다른 위치에 설치했다면 서버를 시작하는 PowerShell에서 `NODE_PATH`에 해당 `node_modules` 경로를 지정합니다. [Playwright 프로필 안내](https://playwright.dev/docs/api/class-browsertype#browser-type-launch-persistent-context)
+
+## 명령줄에서 실행하기
+
+PowerShell에서 이 폴더를 연 다음 가상 영상 자료를 미리 봅니다. `--preview`는 프롬프트와 입력만 표시하며 키가 필요 없습니다.
+
+```powershell
+python -B .\draft_generator.py .\sample-video.json --preview
+```
+
+실제 초안을 생성할 때는 Google AI Studio에서 사용할 프로젝트가 **Free Tier**인지 확인하고, 키를 현재 PowerShell 세션의 환경 변수에 넣습니다. 아래 입력은 마스킹됩니다. 키는 입력 JSON이나 소스 파일에 넣지 않습니다.
+
+```powershell
+$env:GEMINI_API_KEY = Read-Host 'Gemini API 키' -MaskInput
+python -B .\draft_generator.py .\sample-video.json
+```
+
+기본 모델은 `gemini-3.5-flash-lite`입니다. 같은 정형 출력을 지원하는 모델로 바꿀 때는 `GEMINI_MODEL` 환경 변수에 모델 ID를 지정합니다. 프로그램이 실패한 요청을 자동으로 재시도하지 않으므로 무료 할당량 사유의 오류는 AI Studio에서 확인한 뒤 직접 다시 실행합니다. [모델과 요금 안내](https://aistudio.google.com/docs/models/gemini-3.5-flash-lite#pricing)
+
+## 영상 자료와 결과
+
+`sample-video.json`을 복사해서 `title`, `description`, `captions`, `comments`를 채웁니다. `title`은 필수입니다. 자막은 발언 순서대로 고유한 `id`와 `text`를 넣고, 시간이 확인되면 `start_seconds`에 초 단위 정수를 넣습니다. 자막이 없으면 `captions`를 비워 제목·설명으로 검토합니다. `comments`는 닉네임을 제외한 댓글 문자열을 적고, 최대 5개를 모델에 전달합니다. 무료 API로 테스트할 때는 공개 자료의 필요한 부분만 사용합니다.
+
+- `ready`에는 확인된 근거와 초안이 나옵니다. 근거 시간은 모델의 추정값 대신 입력의 시간을 붙입니다. 글자 수와 금지 요소를 검사한 상태이므로 초안이 영상 내용과 맞고 자연스러운지는 사람이 확인합니다.
+- `needs_review` 또는 `off_topic`이면 초안은 비어 있고 이유를 반환합니다.
+
+API 전송과 공통 프롬프트·검증을 분리했습니다. 로컬 Ollama를 연결할 때는 `generate_draft`에 같은 입력과 결과 형식을 따르는 호출 함수를 전달할 수 있습니다. 현재 CLI의 생성 호출은 Gemini를 사용합니다. 실행할 때마다 새 요청을 보내며 결과 보관은 CLI의 JSON 출력을 파일로 저장할 수 있습니다.
+
+```powershell
+python -B -m unittest discover -v
+```

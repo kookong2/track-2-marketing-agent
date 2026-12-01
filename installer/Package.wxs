@@ -1,0 +1,32 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="트랙 2 마케팅 에이전트" Manufacturer="kookong2" Version="$(var.AppVersion)"
+           UpgradeCode="{CBFDB6A6-9AC7-41D7-B20D-5C85EC11AB49}" Scope="perUser" Language="1042" Codepage="949">
+    <MajorUpgrade DowngradeErrorMessage="이미 더 최신 버전이 설치되어 있습니다." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Icon Id="Track2Icon" SourceFile="$(var.PayloadDir)\track2.ico" />
+    <Property Id="ARPPRODUCTICON" Value="Track2Icon" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="INSTALLFOLDER" Name="Track2MarketingAgentApp" />
+    </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder" />
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <Component Id="Shortcuts" Directory="INSTALLFOLDER" Guid="{75F03FD2-D401-4F7D-9092-7C81EC9203A5}">
+      <Shortcut Id="DesktopApp" Directory="DesktopFolder" Name="트랙 2 마케팅 에이전트"
+                Target="[INSTALLFOLDER]Start-Track2.cmd" WorkingDirectory="INSTALLFOLDER" Icon="Track2Icon" />
+      <Shortcut Id="StartMenuApp" Directory="ProgramMenuFolder" Name="트랙 2 마케팅 에이전트"
+                Target="[INSTALLFOLDER]Start-Track2.cmd" WorkingDirectory="INSTALLFOLDER" Icon="Track2Icon" />
+      <Shortcut Id="StartMenuLogin" Directory="ProgramMenuFolder" Name="트랙 2 유튜브1 로그인"
+                Target="[INSTALLFOLDER]outputs\track-2-agent\open-youtube1-login.cmd"
+                WorkingDirectory="INSTALLFOLDER" Icon="Track2Icon" />
+      <RegistryValue Root="HKCU" Key="Software\Track2MarketingAgent\Installer" Name="Shortcuts"
+                     Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <Feature Id="Track2" Title="트랙 2 마케팅 에이전트" Level="1">
+      <ComponentGroupRef Id="PayloadFiles" />
+      <ComponentRef Id="Shortcuts" />
+    </Feature>
+  </Package>
+</Wix>
