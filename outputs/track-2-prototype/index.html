@@ -258,7 +258,7 @@
   const seenVideos = new Set();
   const seenKey = 'track2-seen-videos';
   let video, lastTranscript;
-  let drafts = [], draftChoice = 0, recommending = true, generating = false, posting = false, testingInput = false;
+  let drafts = [], draftChoice = 0, recommending = false, generating = false, posting = false, testingInput = false;
 
   function readSeenVideos() {
     try {
@@ -311,23 +311,6 @@
     text('video-status', `${label}: ${video.title}`);
     setPhase(-1, '영상 선택 대기');
     updateControls();
-  }
-
-  async function loadRecommendations() {
-    readSeenVideos();
-    try {
-      const response = await fetch('/api/videos');
-      if (!response.ok) throw new Error();
-      const videos = await response.json();
-      if (!videos.length) throw new Error();
-      videos.forEach(item => seenVideos.add(item.video_id));
-      showRecommendation(videos[0]);
-    } catch {
-      text('video-status', '추천 영상을 불러오지 못했습니다. 페이지를 새로고침해 주세요.');
-    } finally {
-      recommending = false;
-      updateControls();
-    }
   }
 
   async function findRecommendation() {
@@ -637,7 +620,8 @@
     $('comment-receipt').hidden = !$('comment-receipt').hidden;
     $('view-comment').setAttribute('aria-expanded', String(!$('comment-receipt').hidden));
   });
-  loadRecommendations();
+  updateControls();
+  findRecommendation();
 </script>
 </body>
 </html>

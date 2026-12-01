@@ -49,9 +49,9 @@ namespace Track2MarketingAgent
             base.OnShown(e);
             try
             {
-                var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                                           "Track2MarketingAgent", "WebView2");
-                var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: profile);
+                var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                                        "Track2MarketingAgent");
+                var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: Path.Combine(data, "WebView2"));
                 if (IsDisposed) return;
                 await view.EnsureCoreWebView2Async(environment);
                 if (IsDisposed) return;
@@ -62,7 +62,7 @@ namespace Track2MarketingAgent
                 core.Settings.IsStatusBarEnabled = false;
                 core.NewWindowRequested += OpenYouTubeLink;
 
-                var address = await StartLocalServer();
+                var address = await StartLocalServer(Path.Combine(data, "recommendations.sqlite3"));
                 if (IsDisposed) return;
                 core.NavigationStarting += (_, navigation) =>
                 {
@@ -90,12 +90,13 @@ namespace Track2MarketingAgent
             }
         }
 
-        private async Task<Uri> StartLocalServer()
+        private async Task<Uri> StartLocalServer(string history)
         {
             var folder = AppDomain.CurrentDomain.BaseDirectory;
             var python = Path.Combine(folder, "runtime", "python", "python.exe");
             var script = Path.Combine(folder, "outputs", "track-2-agent", "preview_server.py");
-            var launch = new ProcessStartInfo(python, $"-B \"{script}\" --port 0 --shutdown-on-stdin-close")
+            var arguments = $"-B \"{script}\" --port 0 --shutdown-on-stdin-close --recommendation-history \"{history}\"";
+            var launch = new ProcessStartInfo(python, arguments)
             {
                 WorkingDirectory = folder,
                 CreateNoWindow = true,
