@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "api/demo.py": {
+      "maxDuration": 120,
+      "includeFiles": "outputs/track-2-agent/**"
+    }
+  }
+}

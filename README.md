@@ -4,8 +4,8 @@
 
 ## Windows에서 실행
 
-1. [Windows x64 설치 파일 다운로드](https://github.com/kookong2/track-2-marketing-agent/releases/download/v0.1.0/Track2MarketingAgent-0.1.0-win-x64.msi)를 선택하고 설치 파일을 실행합니다.
-2. 설치가 끝나면 바탕화면의 **트랙 2 마케팅 에이전트**를 엽니다. 콘솔에서 사용할 YouTube Data API 키와 Gemini API 키를 차례로 입력하면 대시보드가 열립니다. 키 입력은 가려지고 실행 중인 프로그램의 환경에만 유지됩니다. 키 입력을 건너뛰면 해당 키가 필요한 기능은 사용할 수 없습니다.
+1. [Windows x64 설치 파일 다운로드](https://github.com/kookong2/track-2-marketing-agent/releases/download/v0.1.2/Track2MarketingAgent-0.1.2-win-x64.msi)를 선택하고 설치 파일을 실행한 뒤 **설치**를 누릅니다.
+2. 설치 완료 화면에서 **대시보드 실행**을 누릅니다. 심사용 설치판은 서버에 연결하므로 API 키를 입력할 필요가 없습니다. 이후에는 바탕화면의 **트랙 2 마케팅 에이전트**를 열면 됩니다.
 3. `새 영상 추천` 또는 `유튜브 링크로 불러오기`로 영상을 고르고, 초안과 재생 근거를 확인합니다.
 4. 크롬 입력 테스트에는 Google Chrome이 필요합니다. 처음 한 번 시작 메뉴의 **트랙 2 유튜브1 로그인**을 실행해 과제용 YouTube 계정으로 로그인하고 그 창을 닫습니다. 대시보드에서 **크롬 프로필 → 유튜브1**을 선택하면 같은 프로필로 영상이 열리고 초안이 입력됩니다. [자세한 실행 안내](outputs/track-2-agent/README.md)
 
@@ -30,7 +30,9 @@ python -B -m unittest discover -s outputs/track-2-agent
 
 대시보드 브라우저 테스트는 첫 콘솔에서 `python -B outputs/track-2-agent/preview_server.py --port 4187`을 실행한 뒤, 두 번째 콘솔에서 `node work/check_track2_prototype.cjs`를 실행합니다. 외부 기능은 테스트 응답으로 대체합니다.
 
-설치 파일을 다시 빌드하려면 Windows x64에서 Python, Node.js/npm, .NET SDK를 설치한 뒤 `python -B work/build_windows_release.py`를 실행합니다. 결과는 `dist/`에 생성됩니다.
+설치 파일을 다시 빌드하려면 Windows x64에서 Python, Node.js/npm, .NET SDK를 설치한 뒤 `python -B work/build_windows_release.py`를 실행합니다. 심사용 설치판을 만들 때는 `--demo-api-url https://<심사-서버>/api/demo`를 함께 지정합니다. 결과는 `dist/`에 생성됩니다.
+
+심사 서버에서는 `YOUTUBE_API_KEY`, `GEMINI_API_KEY`를 비밀 환경 변수로 설정합니다. 전체 사용량은 Google 프로젝트의 API 할당량으로 관리하고, 서버는 실행 인스턴스마다 분당 전체 24건과 IP별 8건으로 제한합니다. 할당량을 확인한 뒤 `TRACK2_DEMO_ENABLED=1`로 활성화합니다. 설치 파일에는 서버 주소만 포함됩니다.
 
 ## 사용 기술 및 출처
 

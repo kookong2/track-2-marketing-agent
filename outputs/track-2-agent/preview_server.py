@@ -11,18 +11,15 @@ from pathlib import Path
 from threading import Lock
 
 from chrome_comment_input import ChromeCommentInput
+from demo_service import DemoClient, DemoError
 from draft_generator import generate_drafts
 from gemini_api import GeminiError
-from youtube_discovery import (MAX_TRANSCRIPT, VIDEO_ID, VideoDiscovery, YouTubeError,
+from youtube_discovery import (MAX_TRANSCRIPT, VIDEO_ID, VIDEOS, VideoDiscovery, YouTubeError,
                                lookup_video, parse_transcript, video_id_from_url)
 
 
 HERE = Path(__file__).resolve().parent
 PROTOTYPE = HERE.parent / "track-2-prototype"
-VIDEOS = {}
-for filename in ("sayuri-marriage.json", "couple-compatibility.json"):
-    video = json.loads((HERE / filename).read_text(encoding="utf-8"))
-    VIDEOS[video["video_id"]] = video
 
 
 def seed_card(video):
@@ -108,8 +105,13 @@ class PreviewHandler(SimpleHTTPRequestHandler):
             self.send_json(200, {"video": seed_card(VIDEOS[video_id])})
             return
         try:
-            video = self.server.discovered.get(video_id) or lookup_video(video_id)
-        except YouTubeError as error:
+            video = self.server.discovered.get(video_id)
+            if video is None:
+                if self.server.demo:
+                    video = self.server.demo.request("video", video_id=video_id)["video"]
+                else:
+                    video = lookup_video(video_id)
+        except (DemoError, YouTubeError) as error:
             self.send_json(503, {"error": str(error)})
             return
         if not video:
@@ -126,8 +128,11 @@ class PreviewHandler(SimpleHTTPRequestHandler):
             self.send_json(400, {"error": "올바른 추천 영상 이력이 필요합니다."})
             return
         try:
-            result = self.server.discovery.recommend(set(seen) | VIDEOS.keys())
-        except YouTubeError as error:
+            if self.server.demo:
+                result = self.server.demo.request("recommend", seen=seen[-1000:])["video"]
+            else:
+                result = self.server.discovery.recommend(set(seen) | VIDEOS.keys())
+        except (DemoError, YouTubeError) as error:
             self.send_json(503, {"error": str(error)})
             return
         if result:
@@ -159,29 +164,34 @@ class PreviewHandler(SimpleHTTPRequestHandler):
             video = {**video, "captions": captions}
         cache_key = (video_id, transcript_key)
 
-        if not os.getenv("GEMINI_API_KEY", "").strip():
+        if not self.server.demo and not os.getenv("GEMINI_API_KEY", "").strip():
             self.send_json(503, {"error": "Gemini API 키를 설정해 미리보기 서버를 다시 시작해 주세요."})
             return
         try:
             with self.server.draft_lock:
                 result = self.server.drafts.get(cache_key)
                 if result is None or request["refresh"]:
-                    result = generate_drafts(video, video_evidence=video_evidence)
+                    if self.server.demo:
+                        data = {"transcript": request["transcript"]} if transcript_key not in ("", "video") else {}
+                        result = self.server.demo.request("drafts", video_id=video_id, **data)
+                    else:
+                        result = generate_drafts(video, video_evidence=video_evidence)
                     if result["status"] == "ready":
                         self.server.drafts[cache_key] = result
-        except GeminiError as error:
+        except (DemoError, GeminiError) as error:
             self.send_json(502, {"error": str(error)})
             return
         self.send_json(200, result)
 
 
 class PreviewServer(ThreadingHTTPServer):
-    def __init__(self, port):
+    def __init__(self, port, demo_url=None):
         self.drafts = {}
         self.discovered = {}
         self.discovery = VideoDiscovery()
         self.draft_lock = Lock()
         self.chrome_input = ChromeCommentInput()
+        self.demo = DemoClient(demo_url) if demo_url else None
         super().__init__(("127.0.0.1", port), PreviewHandler)
 
     def server_close(self):
@@ -196,11 +206,15 @@ if __name__ == "__main__":
     parser.add_argument("--prompt-keys", action="store_true", help="누락된 API 키를 가려서 입력받기")
     args = parser.parse_args()
     try:
-        if args.prompt_keys and sys.stdin.isatty():
+        demo_url = os.getenv("TRACK2_DEMO_API_URL", "").strip()
+        demo_config = HERE.parents[1] / "demo-api-url.txt"
+        if not demo_url and demo_config.is_file():
+            demo_url = demo_config.read_text(encoding="utf-8").strip()
+        if not demo_url and args.prompt_keys and sys.stdin.isatty():
             for name, label in (("YOUTUBE_API_KEY", "YouTube Data API 키"), ("GEMINI_API_KEY", "Gemini API 키")):
                 if not os.getenv(name, "").strip():
                     os.environ[name] = getpass(f"{label} (건너뛰려면 Enter): ").strip()
-        with PreviewServer(args.port) as server:
+        with PreviewServer(args.port, demo_url) as server:
             url = f"http://127.0.0.1:{server.server_port}/index.html"
             print(url, flush=True)
             if args.open_browser:

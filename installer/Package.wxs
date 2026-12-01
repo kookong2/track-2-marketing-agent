@@ -6,6 +6,61 @@
     <Icon Id="Track2Icon" SourceFile="$(var.PayloadDir)\track2.ico" />
     <Property Id="ARPPRODUCTICON" Value="Track2Icon" />
 
+    <CustomAction Id="LaunchTrack2" Directory="INSTALLFOLDER" Execute="immediate" Return="asyncNoWait"
+                  ExeCommand="&quot;[SystemFolder]cmd.exe&quot; /d /c start &quot;&quot; &quot;[INSTALLFOLDER]Start-Track2.cmd&quot;" />
+
+    <UI>
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
+      <TextStyle Id="WixUI_Font_Normal" FaceName="맑은 고딕" Size="9" />
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="맑은 고딕" Size="13" Bold="yes" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="맑은 고딕" Size="9" Bold="yes" />
+      <DialogRef Id="ErrorDlg" />
+      <DialogRef Id="FatalError" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
+      <DialogRef Id="ProgressDlg" />
+      <DialogRef Id="UserExit" />
+
+      <Dialog Id="Track2Welcome" Width="360" Height="146" Title="[ProductName] 설치">
+        <Control Id="Title" Type="Text" X="20" Y="18" Width="320" Height="25"
+                 Text="{\WixUI_Font_Bigger}트랙 2 마케팅 에이전트 설치" />
+        <Control Id="Description" Type="Text" X="20" Y="56" Width="320" Height="36"
+                 Text="설치를 시작하려면 설치 버튼을 누르세요. 설치 후 바탕화면과 시작 메뉴에서 실행할 수 있습니다." />
+        <Control Id="Install" Type="PushButton" X="202" Y="109" Width="64" Height="22" Default="yes" Text="설치">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="276" Y="109" Width="64" Height="22" Cancel="yes" Text="취소">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+      </Dialog>
+
+      <Dialog Id="Track2Complete" Width="360" Height="146" Title="[ProductName] 설치">
+        <Control Id="Title" Type="Text" X="20" Y="18" Width="320" Height="25"
+                 Text="{\WixUI_Font_Bigger}설치가 완료되었습니다" />
+        <Control Id="Description" Type="Text" X="20" Y="56" Width="320" Height="36"
+                 HideCondition='ACTION = "ADMIN"'
+                 Text="대시보드 실행을 눌러 프로그램을 여세요. 이후에는 바탕화면의 바로가기로 실행할 수 있습니다." />
+        <Control Id="Launch" Type="PushButton" X="170" Y="109" Width="96" Height="22"
+                 HideCondition='ACTION = "ADMIN"' Text="대시보드 실행">
+          <Publish Event="DoAction" Value="LaunchTrack2" Order="1" Condition='ACTION &lt;&gt; "ADMIN"' />
+          <Publish Event="EndDialog" Value="Return" Order="2" />
+        </Control>
+        <Control Id="Close" Type="PushButton" X="276" Y="109" Width="64" Height="22" Default="yes" Cancel="yes" Text="닫기">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+      </Dialog>
+
+      <InstallUISequence>
+        <Show Dialog="Track2Welcome" Before="ProgressDlg" Condition="NOT Installed" />
+        <Show Dialog="Track2Complete" OnExit="success" Condition='NOT REMOVE~="ALL"' />
+      </InstallUISequence>
+      <AdminUISequence>
+        <Show Dialog="Track2Complete" OnExit="success" />
+      </AdminUISequence>
+    </UI>
+    <UIRef Id="WixUI_Common" />
+    <UIRef Id="WixUI_ErrorProgressText" />
+
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="INSTALLFOLDER" Name="Track2MarketingAgentApp" />
     </StandardDirectory>

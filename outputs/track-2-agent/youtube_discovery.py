@@ -2,6 +2,7 @@ import json
 import os
 import re
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from threading import Lock
 from time import monotonic
 from urllib.error import HTTPError, URLError
@@ -30,6 +31,10 @@ HASHTAG = re.compile(r"#[\w-]+")
 CUE = re.compile(r"^((?:\d{1,2}:)?\d{1,3}:[0-5]\d)(?:\s+(.*))?$")
 KST = timezone(timedelta(hours=9))
 MAX_TRANSCRIPT = 18000
+VIDEOS = {}
+for filename in ("sayuri-marriage.json", "couple-compatibility.json"):
+    video = json.loads(Path(__file__).with_name(filename).read_text(encoding="utf-8"))
+    VIDEOS[video["video_id"]] = video
 
 
 class YouTubeError(RuntimeError):

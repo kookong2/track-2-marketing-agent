@@ -1,5 +1,6 @@
 """Build the Windows x64 MSI from an explicit list of application files."""
 
+import argparse
 import hashlib
 import json
 import os
@@ -10,6 +11,7 @@ import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.request import urlopen
+from urllib.parse import urlsplit
 from zipfile import ZipFile
 
 
@@ -26,6 +28,7 @@ APP_FILES = (
     "outputs/track-2-agent/chrome_comment_input.py", "outputs/track-2-agent/chrome_comment_input.cjs",
     "outputs/track-2-agent/open-youtube1-login.cmd", "outputs/track-2-agent/draft_generator.py",
     "outputs/track-2-agent/gemini_api.py", "outputs/track-2-agent/youtube_discovery.py",
+    "outputs/track-2-agent/demo_service.py",
     "outputs/track-2-agent/sayuri-marriage.json", "outputs/track-2-agent/couple-compatibility.json",
     "outputs/track-2-agent/sample-video.json", "outputs/track-2-prototype/index.html",
     "outputs/track-2-prototype/wireframe-thumbnail.png",
@@ -110,6 +113,14 @@ def write_payload_wxs(payload, output):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--demo-api-url", help="HTTPS endpoint for the reviewer installer")
+    args = parser.parse_args()
+    if args.demo_api_url:
+        parts = urlsplit(args.demo_api_url)
+        if (parts.scheme != "https" or not parts.hostname or parts.username is not None
+                or parts.path != "/api/demo" or parts.query or parts.fragment):
+            parser.error("--demo-api-url must be an HTTPS URL ending in /api/demo")
     npm = shutil.which("npm.cmd")
     if os.name != "nt" or not npm or not shutil.which("dotnet"):
         raise SystemExit("Build on Windows with Node.js/npm and the .NET SDK installed.")
@@ -119,6 +130,8 @@ def main():
         scratch = Path(scratch)
         payload = scratch / "payload"
         stage_application(payload, npm)
+        if args.demo_api_url:
+            (payload / "demo-api-url.txt").write_text(args.demo_api_url + "\n", encoding="utf-8")
         manifest = scratch / "Payload.wxs"
         write_payload_wxs(payload, manifest)
         subprocess.run([
