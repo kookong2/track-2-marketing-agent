@@ -7,7 +7,7 @@
     <Property Id="ARPPRODUCTICON" Value="Track2Icon" />
 
     <CustomAction Id="LaunchTrack2" Directory="INSTALLFOLDER" Execute="immediate" Return="asyncNoWait"
-                  ExeCommand="&quot;[SystemFolder]cmd.exe&quot; /d /c start &quot;&quot; &quot;[INSTALLFOLDER]Start-Track2.cmd&quot;" />
+                  ExeCommand="&quot;[INSTALLFOLDER]Track2MarketingAgent.exe&quot;" />
 
     <UI>
       <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
@@ -69,9 +69,9 @@
 
     <Component Id="Shortcuts" Directory="INSTALLFOLDER" Guid="{75F03FD2-D401-4F7D-9092-7C81EC9203A5}">
       <Shortcut Id="DesktopApp" Directory="DesktopFolder" Name="트랙 2 마케팅 에이전트"
-                Target="[INSTALLFOLDER]Start-Track2.cmd" WorkingDirectory="INSTALLFOLDER" Icon="Track2Icon" />
+                Target="[INSTALLFOLDER]Track2MarketingAgent.exe" WorkingDirectory="INSTALLFOLDER" Icon="Track2Icon" />
       <Shortcut Id="StartMenuApp" Directory="ProgramMenuFolder" Name="트랙 2 마케팅 에이전트"
-                Target="[INSTALLFOLDER]Start-Track2.cmd" WorkingDirectory="INSTALLFOLDER" Icon="Track2Icon" />
+                Target="[INSTALLFOLDER]Track2MarketingAgent.exe" WorkingDirectory="INSTALLFOLDER" Icon="Track2Icon" />
       <Shortcut Id="StartMenuLogin" Directory="ProgramMenuFolder" Name="트랙 2 유튜브1 로그인"
                 Target="[INSTALLFOLDER]outputs\track-2-agent\open-youtube1-login.cmd"
                 WorkingDirectory="INSTALLFOLDER" Icon="Track2Icon" />

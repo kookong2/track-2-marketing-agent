@@ -1,15 +1,15 @@
 # 트랙 2 마케팅 에이전트
 
-유튜브 연애·궁합 영상의 맥락을 확인하고 댓글 초안을 검토하는 Windows용 로컬 대시보드입니다. 현재 버전은 **유튜브1의 실제 댓글란에 초안을 입력하는 단계**까지 지원합니다. 대시보드의 **댓글 달기**는 모의 동작입니다.
+유튜브 연애·궁합 영상의 맥락을 확인하고 댓글 초안을 검토하는 Windows 데스크톱 프로그램입니다. 현재 버전은 **유튜브1의 실제 댓글란에 초안을 입력하는 단계**까지 지원합니다. 대시보드의 **댓글 달기**는 모의 동작입니다.
 
 ## Windows에서 실행
 
-1. [Windows x64 설치 파일 다운로드](https://github.com/kookong2/track-2-marketing-agent/releases/download/v0.1.2/Track2MarketingAgent-0.1.2-win-x64.msi)를 선택하고 설치 파일을 실행한 뒤 **설치**를 누릅니다.
-2. 설치 완료 화면에서 **대시보드 실행**을 누릅니다. 심사용 설치판은 서버에 연결하므로 API 키를 입력할 필요가 없습니다. 이후에는 바탕화면의 **트랙 2 마케팅 에이전트**를 열면 됩니다.
+1. [Windows x64 설치 파일 다운로드](https://github.com/kookong2/track-2-marketing-agent/releases/download/v0.1.3/Track2MarketingAgent-0.1.3-win-x64.msi)를 선택하고 설치 파일을 실행한 뒤 **설치**를 누릅니다.
+2. 설치 완료 화면에서 **대시보드 실행**을 누르면 Windows 앱 창이 열립니다. 심사용 설치판은 서버에 연결하므로 API 키를 입력할 필요가 없습니다. 이후에는 바탕화면의 **트랙 2 마케팅 에이전트**를 열면 됩니다.
 3. `새 영상 추천` 또는 `유튜브 링크로 불러오기`로 영상을 고르고, 초안과 재생 근거를 확인합니다.
 4. 크롬 입력 테스트에는 Google Chrome이 필요합니다. 처음 한 번 시작 메뉴의 **트랙 2 유튜브1 로그인**을 실행해 과제용 YouTube 계정으로 로그인하고 그 창을 닫습니다. 대시보드에서 **크롬 프로필 → 유튜브1**을 선택하면 같은 프로필로 영상이 열리고 초안이 입력됩니다. [자세한 실행 안내](outputs/track-2-agent/README.md)
 
-대시보드 서버를 계속 사용하려면 실행 콘솔을 열어 두세요. 종료할 때는 콘솔에서 `Ctrl+C`를 누릅니다. 설치 파일에는 Python, Node.js, Playwright가 포함됩니다. 프로그램을 제거하려면 Windows 설정의 **설치된 앱**에서 `트랙 2 마케팅 에이전트`를 선택하세요.
+앱 창을 닫으면 로컬 대시보드도 종료됩니다. 설치 파일에는 Python, Node.js, Playwright가 포함됩니다. 앱 창은 Windows의 .NET Framework 4.8 및 WebView2 Runtime에서 실행됩니다. WebView2가 없는 PC에서는 Microsoft 설치 파일을 사용하세요. 프로그램을 제거하려면 Windows 설정의 **설치된 앱**에서 `트랙 2 마케팅 에이전트`를 선택하세요. [WebView2 Runtime 다운로드](https://developer.microsoft.com/microsoft-edge/webview2/#download)
 
 ## 제작 의도
 
@@ -17,7 +17,7 @@
 
 ## 소스로 실행 및 테스트
 
-Python 3.13 이상, Node.js 24 이상 및 Google Chrome을 준비한 뒤 프로젝트 루트에서 실행합니다.
+개발용 브라우저 미리보기는 Python 3.13 이상과 Node.js 24 이상을 준비한 뒤 프로젝트 루트에서 실행합니다. 댓글 입력 테스트에는 Google Chrome이 필요합니다.
 
 ```powershell
 npm ci
@@ -39,3 +39,4 @@ python -B -m unittest discover -s outputs/track-2-agent
 - [Python](https://www.python.org/)과 [Node.js](https://nodejs.org/)는 로컬 실행에, [Playwright](https://playwright.dev/)는 전용 Chrome 프로필에서 초안을 입력하는 데 사용합니다. 실행 패키지에 각 배포물의 라이선스 파일을 포함합니다.
 - 영상 검색과 메타데이터는 [YouTube Data API](https://developers.google.com/youtube/v3), 초안 생성은 [Gemini API](https://ai.google.dev/gemini-api/docs)를 사용합니다.
 - Windows 설치 파일은 [WiX Toolset](https://wixtoolset.org/)으로 빌드합니다.
+- 데스크톱 창은 Windows Forms에서 실행하며 [Microsoft Edge WebView2](https://learn.microsoft.com/microsoft-edge/webview2/gettingstarted/winforms)로 대시보드를 표시합니다.

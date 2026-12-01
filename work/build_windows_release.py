@@ -23,7 +23,7 @@ PYTHON_HASH = "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159"
 NODE_HASH = "7f8cb5585b380e593928948c25f94dedea987f5f5a8d51fbbf3b2a1511cc8772"
 COMPONENT_NAMESPACE = uuid.UUID("85452672-7cf9-4943-95fa-a0b1de039aee")
 APP_FILES = (
-    "README.md", "Start-Track2.cmd", "package.json", "package-lock.json",
+    "README.md", "package.json", "package-lock.json",
     "outputs/track-2-agent/README.md", "outputs/track-2-agent/preview_server.py",
     "outputs/track-2-agent/chrome_comment_input.py", "outputs/track-2-agent/chrome_comment_input.cjs",
     "outputs/track-2-agent/open-youtube1-login.cmd", "outputs/track-2-agent/draft_generator.py",
@@ -32,6 +32,11 @@ APP_FILES = (
     "outputs/track-2-agent/sayuri-marriage.json", "outputs/track-2-agent/couple-compatibility.json",
     "outputs/track-2-agent/sample-video.json", "outputs/track-2-prototype/index.html",
     "outputs/track-2-prototype/wireframe-thumbnail.png",
+)
+DESKTOP_FILES = (
+    "Track2MarketingAgent.exe", "Track2MarketingAgent.exe.config",
+    "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll",
+    "WebView2Loader.dll", "WebView2-LICENSE.txt", "WebView2-NOTICE.txt",
 )
 
 
@@ -130,6 +135,13 @@ def main():
         scratch = Path(scratch)
         payload = scratch / "payload"
         stage_application(payload, npm)
+        desktop = scratch / "desktop"
+        subprocess.run([
+            "dotnet", "build", str(ROOT / "desktop/Track2MarketingAgent.csproj"), "-c", "Release", "--nologo",
+            "-o", str(desktop), f"-p:Version={version}",
+        ], check=True)
+        for name in DESKTOP_FILES:
+            shutil.copy2(desktop / name, payload / name)
         if args.demo_api_url:
             (payload / "demo-api-url.txt").write_text(args.demo_api_url + "\n", encoding="utf-8")
         manifest = scratch / "Payload.wxs"

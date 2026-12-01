@@ -6,6 +6,8 @@ node_modules/
 dist/
 installer/bin/
 installer/obj/
+desktop/bin/
+desktop/obj/
 .playwright-mcp/
 *.log
 *.pid

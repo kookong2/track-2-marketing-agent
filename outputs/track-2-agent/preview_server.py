@@ -8,7 +8,7 @@ from getpass import getpass
 from hashlib import sha256
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Lock
+from threading import Lock, Thread
 
 from chrome_comment_input import ChromeCommentInput
 from demo_service import DemoClient, DemoError
@@ -204,6 +204,7 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=4186)
     parser.add_argument("--open-browser", action="store_true", help="기본 브라우저에서 대시보드 열기")
     parser.add_argument("--prompt-keys", action="store_true", help="누락된 API 키를 가려서 입력받기")
+    parser.add_argument("--shutdown-on-stdin-close", action="store_true", help="데스크톱 앱이 종료되면 서버도 종료")
     args = parser.parse_args()
     try:
         demo_url = os.getenv("TRACK2_DEMO_API_URL", "").strip()
@@ -215,6 +216,12 @@ if __name__ == "__main__":
                 if not os.getenv(name, "").strip():
                     os.environ[name] = getpass(f"{label} (건너뛰려면 Enter): ").strip()
         with PreviewServer(args.port, demo_url) as server:
+            if args.shutdown_on_stdin_close:
+                def wait_for_desktop():
+                    sys.stdin.buffer.read()
+                    server.shutdown()
+
+                Thread(target=wait_for_desktop, daemon=True).start()
             url = f"http://127.0.0.1:{server.server_port}/index.html"
             print(url, flush=True)
             if args.open_browser:
