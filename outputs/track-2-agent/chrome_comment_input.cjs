@@ -58,31 +58,40 @@ async function accountImage(page) {
   return image?.split(/[=?]/)[0];
 }
 
-function ownCommentLink({ videoId, draft, account }) {
+function matchingCommentLinks({ videoId, draft, account, previous }) {
   const clean = text => text.replace(/\s+/g, ' ').trim();
+  const links = [];
   for (const thread of document.querySelectorAll('ytd-comment-thread-renderer')) {
     const comment = thread.querySelector('ytd-comment-view-model, ytd-comment-renderer');
     const content = comment?.querySelector('#content-text');
-    const avatar = comment?.querySelector('#author-thumbnail img');
-    if (!content || !avatar || clean(content.innerText) !== clean(draft) || avatar.src.split(/[=?]/)[0] !== account) continue;
+    if (!content || clean(content.innerText) !== clean(draft)) continue;
+    if (account && comment.querySelector('#author-thumbnail img')?.src.split(/[=?]/)[0] !== account) continue;
     for (const link of comment.querySelectorAll('a[href*="lc="]')) {
       const url = new URL(link.href);
-      if (url.origin === 'https://www.youtube.com' && url.pathname === '/watch'
-          && url.searchParams.get('v') === videoId && url.searchParams.get('lc')) return url.href;
+      const commentId = url.searchParams.get('lc');
+      if (url.origin !== 'https://www.youtube.com' || url.pathname !== '/watch'
+          || url.searchParams.get('v') !== videoId || !commentId) continue;
+      const permalink = `https://www.youtube.com/watch?v=${videoId}&lc=${encodeURIComponent(commentId)}`;
+      if (previous && !previous.includes(permalink)) return permalink;
+      links.push(permalink);
+      break;
     }
   }
-  return null;
+  return previous ? null : links;
 }
 
 async function publishDraft(page, videoId, draft, account) {
   if (!account || page.isClosed() || !isVideo(page, videoId) || await accountImage(page) !== account) {
     return rejectPublication('입력한 영상이나 로그인 계정이 바뀌었습니다. 초안을 다시 입력해 주세요.');
   }
-  const match = { videoId, draft, account };
+  const match = { videoId, draft };
   let sent = false;
   try {
-    const existing = await page.evaluate(ownCommentLink, match);
-    if (existing) return { status: 'published', url: existing };
+    const previous = await page.evaluate(matchingCommentLinks, match);
+    if (previous.length) {
+      const [existing] = await page.evaluate(matchingCommentLinks, { ...match, account });
+      if (existing) return { status: 'published', url: existing };
+    }
     const comments = page.locator('ytd-comments:visible').first();
     const editor = commentEditor(comments);
     const submit = comments.locator('ytd-comments-header-renderer button#submit-button, ytd-comments-header-renderer #submit-button button')
@@ -99,7 +108,7 @@ async function publishDraft(page, videoId, draft, account) {
     }
     sent = true;
     await submit.click({ timeout: 4000 });
-    const comment = await page.waitForFunction(ownCommentLink, match, { timeout: 12000 });
+    const comment = await page.waitForFunction(matchingCommentLinks, { ...match, previous }, { timeout: 12000 });
     return { status: 'published', url: await comment.jsonValue() };
   } catch {
     if (sent) {

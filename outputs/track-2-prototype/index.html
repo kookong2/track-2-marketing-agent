@@ -704,7 +704,7 @@
           link.textContent = '댓글 열기';
           row.lastElementChild.append(' · ', link);
         }
-        if (item.has_capture) {
+        if (item.has_capture && item.status !== 'published') {
           const details = document.createElement('details');
           const summary = document.createElement('summary');
           summary.textContent = '실패 화면';

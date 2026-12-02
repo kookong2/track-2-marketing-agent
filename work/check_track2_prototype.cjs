@@ -328,7 +328,7 @@ const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-
             document.body.dataset.published='true';
             const draft=document.querySelector('#contenteditable-root').textContent;
             const thread=document.createElement('ytd-comment-thread-renderer');
-            thread.innerHTML='<ytd-comment-view-model><a id=&quot;author-thumbnail&quot;><img src=&quot;https://yt3.ggpht.com/test-avatar=s48&quot;></a><a href=&quot;/watch?v=_Y2_l5AIMTE&amp;lc=fixture-comment&quot;>방금</a><span id=&quot;content-text&quot;></span></ytd-comment-view-model>';
+            thread.innerHTML='<ytd-comment-view-model><a id=&quot;author-thumbnail&quot;><img src=&quot;https://yt3.ggpht.com/rendered-comment-avatar=s48&quot;></a><a href=&quot;/watch?v=_Y2_l5AIMTE&amp;lc=fixture-comment&quot;>방금</a><span id=&quot;content-text&quot;></span></ytd-comment-view-model>';
             thread.querySelector('#content-text').textContent=draft;
             document.querySelector('ytd-comments').append(thread);
           ">게시</button>
@@ -344,6 +344,12 @@ const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-
     assert.equal(await composer.locator('body').getAttribute('data-published'), null);
     assert.equal((await publishDraft(composer, testVideoId, chosen, 'https://yt3.ggpht.com/other-avatar')).status, 'rejected');
     assert.equal(await composer.locator('body').getAttribute('data-published'), null);
+    await composer.locator('ytd-comments').evaluate((comments, draft) => {
+      const older = document.createElement('ytd-comment-thread-renderer');
+      older.innerHTML = '<ytd-comment-view-model><a id="author-thumbnail"><img src="https://yt3.ggpht.com/other-avatar=s48"></a><a href="/watch?v=_Y2_l5AIMTE&lc=older-fixture-comment">지난주</a><span id="content-text"></span></ytd-comment-view-model>';
+      older.querySelector('#content-text').textContent = draft;
+      comments.append(older);
+    }, chosen);
     assert.deepEqual(await publishDraft(composer, testVideoId, chosen, 'https://yt3.ggpht.com/test-avatar'),
       {status:'published', url:'https://www.youtube.com/watch?v=_Y2_l5AIMTE&lc=fixture-comment'});
     await composer.locator('ytd-masthead').evaluate(node => {node.innerHTML = '<a href="https://accounts.google.com/">로그인</a>';});
