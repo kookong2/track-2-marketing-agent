@@ -78,15 +78,16 @@ class DraftGeneratorTests(unittest.TestCase):
         now = datetime.now(timezone.utc)
         ids = ["v" + str(index).zfill(10) for index in range(10)]
 
-        def video(index, title="커플 연애 상담", age=1, caption="true"):
+        def video(index, title="커플 연애 상담", age=1, caption="true", views=None):
             return {"id": ids[index], "snippet": {
                 "title": title, "channelTitle": "채널", "publishedAt": (now - timedelta(days=age)).isoformat(),
-            }, "contentDetails": {"caption": caption}, "status": {"privacyStatus": "public", "embeddable": True}}
+            }, "contentDetails": {"caption": caption}, "status": {"privacyStatus": "public", "embeddable": True},
+                "statistics": {} if views is None else {"viewCount": str(views)}}
 
         search = {"items": [{"id": {"videoId": item}} for item in ids[:6]]}
         compatibility = {"items": [{"id": {"videoId": item}} for item in ids[6:]]}
-        details = {"items": [video(0), video(1, age=40), video(2, title="오늘의 주식 방송"),
-                             video(3, caption="false"), video(4, age=3), video(5, age=2)]}
+        details = {"items": [video(0, views=900000), video(1, age=40, views=999999), video(2, title="오늘의 주식 방송"),
+                             video(3, caption="false"), video(4, age=3, views=125000), video(5, age=2, views=2500)]}
         other_details = {"items": [video(6, title="매운 음식과 맥주의 궁합"), video(7, title="베스티 연애의 조건 역주행"),
                                    video(8, title="사주로 보는 커플 궁합", age=4),
                                    video(9, title="연애와 성범죄의 법률 기준")]}
@@ -95,15 +96,17 @@ class DraftGeneratorTests(unittest.TestCase):
                       side_effect=[search, details, compatibility, other_details, {}, {}, {}]) as request:
             discovery = VideoDiscovery()
             seen = {ids[0]}
-            self.assertEqual(discovery.recommend(seen)["video_id"], ids[5])
-            seen.add(ids[5])
             self.assertEqual(discovery.recommend(seen)["video_id"], ids[4])
             seen.add(ids[4])
+            self.assertEqual(discovery.recommend(seen)["video_id"], ids[5])
+            seen.add(ids[5])
             self.assertEqual(discovery.recommend(seen)["video_id"], ids[8])
             seen.add(ids[8])
             self.assertIsNone(discovery.recommend(seen))
             self.assertEqual(request.call_count, 7)
-            self.assertEqual([call.args[1]["q"] for call in request.call_args_list if call.args[0] == "search"], ["연애", "궁합"])
+            search_params = [call.args[1] for call in request.call_args_list if call.args[0] == "search"]
+            self.assertEqual([params["q"] for params in search_params], ["연애|커플|부부|결혼", "궁합"])
+            self.assertEqual([params["order"] for params in search_params], ["viewCount", "viewCount"])
             self.assertEqual(request.call_args_list[0].args[1]["videoCaption"], "closedCaption")
 
     def test_recommendation_skips_comments_disabled_and_accepts_an_empty_comment_list(self):
@@ -146,6 +149,9 @@ class DraftGeneratorTests(unittest.TestCase):
             ("연애 고민이 있는 밤", "Provided to YouTube by a record label", "22", False),
             ("연애 플레이리스트", "실제 연애 고민 상담", "24", False),
             ("새로운 만남 #연애", "남자친구와 자주 싸워요", "24", False),
+            ("유명 배우 결혼 발표", "", "24", False),
+            ("2년째 냉전 중인 부부", "", "24", True),
+            ("결혼생활의 현실", "", "24", True),
             ("서로 연락이 뜸해진 커플", "", "24", True),
             ("연애기숙학교 4회", "첫 데이트에서 대화가 끊긴 커플의 고민", "24", True),
             ("서로 맞는 인연인지 보는 사주 궁합", "", "22", True),

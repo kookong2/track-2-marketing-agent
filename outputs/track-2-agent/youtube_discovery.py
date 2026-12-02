@@ -11,12 +11,12 @@ from urllib.request import Request, urlopen
 
 
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
-SEARCH_TERMS = ("연애", "궁합")
+SEARCH_TERMS = ("연애|커플|부부|결혼", "궁합")
 MUSIC_CATEGORY_ID = "10"
-RELATIONSHIP = re.compile(r"연애|커플|소개팅|짝사랑|남친|여친|남자친구|여자친구|데이트|"
-                          r"결혼.{0,8}(?:고민|상담|시기)|(?:고민|상담).{0,8}결혼")
+RELATIONSHIP = re.compile(r"연애|커플|부부|소개팅|짝사랑|남친|여친|남자친구|여자친구|데이트|"
+                          r"결혼.{0,8}(?:고민|상담|시기|생활|현실|갈등)|(?:고민|상담).{0,8}결혼")
 RELATIONSHIP_CONTEXT = re.compile(
-    r"고민|상담|심리|갈등|대화|싸[우울웠움]|이별|헤어|재회|재결합|짝사랑|썸|연락|고백|호감|"
+    r"고민|상담|심리|갈등|냉전|대화|싸[우울웠움]|이별|헤어|재회|재결합|짝사랑|썸|연락|고백|호감|"
     r"첫\s*데이트|소개팅|장거리|관계|연애\s*(?:예능|리얼리티)|결혼|권태기|설렘|사귀"
 )
 COMPATIBILITY = re.compile(r"사주|별자리|타로|인연|운세|결혼|남녀|띠|커플|연애|남친|여친|남자친구|여자친구")
@@ -94,9 +94,9 @@ def video_id_from_url(url):
 
 def fetch_video_details(ids, key):
     return youtube_json("videos", {
-        "part": "snippet,contentDetails,status", "id": ",".join(ids),
+        "part": "snippet,contentDetails,status,statistics", "id": ",".join(ids),
         "fields": ("items(id,snippet(title,description,categoryId,channelTitle,publishedAt,liveBroadcastContent),"
-                   "contentDetails(caption,duration,regionRestriction),status(privacyStatus,embeddable))"),
+                   "contentDetails(caption,duration,regionRestriction),status(privacyStatus,embeddable),statistics(viewCount))"),
     }, key).get("items", [])
 
 
@@ -115,10 +115,12 @@ def duration_in_seconds(duration):
 
 def video_card(item, published):
     snippet = item["snippet"]
+    views = item.get("statistics", {}).get("viewCount", "")
     return {
         "video_id": item["id"], "title": snippet["title"], "channel": snippet.get("channelTitle", ""),
         "published": published.astimezone(KST).strftime("%Y.%m.%d"),
         "caption_language": "", "excerpt_start": 0, "needs_transcript": True,
+        "view_count": int(views) if isinstance(views, str) and views.isdecimal() else 0,
         "duration_seconds": duration_in_seconds(item.get("contentDetails", {}).get("duration")),
         "embeddable": item.get("status", {}).get("embeddable") is True,
     }
@@ -205,7 +207,7 @@ class VideoDiscovery:
 
     def read_page(self, key, query, cutoff, now):
         params = {
-            "part": "snippet", "type": "video", "order": "date", "maxResults": 50,
+            "part": "snippet", "type": "video", "order": "viewCount", "maxResults": 50,
             "q": query,
             "publishedAfter": cutoff.isoformat(timespec="seconds").replace("+00:00", "Z"),
             "videoCaption": "closedCaption", "videoEmbeddable": "true",
@@ -223,7 +225,8 @@ class VideoDiscovery:
                 if item.get("id") in ids and (video := eligible_video(item, cutoff, now)):
                     matches[video["video_id"]] = (video, datetime.fromisoformat(item["snippet"]["publishedAt"]))
             self.candidates.update(matches)
-            self.candidates = dict(sorted(self.candidates.items(), key=lambda entry: entry[1][1], reverse=True))
+            self.candidates = dict(sorted(self.candidates.items(),
+                                          key=lambda entry: (entry[1][0]["view_count"], entry[1][1]), reverse=True))
         self.pages[query] = page.get("nextPageToken")
 
 
