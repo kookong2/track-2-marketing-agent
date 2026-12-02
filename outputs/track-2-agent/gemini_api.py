@@ -9,7 +9,7 @@ class GeminiError(RuntimeError):
     pass
 
 
-def generate_gemini(prompt, material, schema, *, api_key=None, video_url=None):
+def generate_gemini(prompt, material, schema, *, api_key=None, video_url=None, video_clip=None):
     key = (api_key if api_key is not None else os.getenv("GEMINI_API_KEY", "")).strip()
     if not key:
         raise GeminiError("GEMINI_API_KEY를 환경 변수에 설정해 주세요. 키 없이 확인하려면 --preview를 사용하세요.")
@@ -20,7 +20,11 @@ def generate_gemini(prompt, material, schema, *, api_key=None, video_url=None):
 
     parts = [{"text": json.dumps(material, ensure_ascii=False)}]
     if video_url:
-        parts.insert(0, {"fileData": {"fileUri": video_url}, "videoMetadata": {"fps": 0.25}})
+        metadata = {"fps": 0.25}
+        if video_clip is not None:
+            start, end = video_clip
+            metadata = {"fps": 1, "startOffset": f"{start}s", "endOffset": f"{end}s"}
+        parts.insert(0, {"fileData": {"fileUri": video_url}, "videoMetadata": metadata})
     payload = {
         "systemInstruction": {"parts": [{"text": prompt}]},
         "contents": [{"role": "user", "parts": parts}],
