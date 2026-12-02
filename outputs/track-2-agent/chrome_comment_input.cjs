@@ -1,15 +1,44 @@
 const { join } = require('node:path');
-const { spawn } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
+const { randomBytes } = require('node:crypto');
 const { once } = require('node:events');
 const { existsSync } = require('node:fs');
 const { createInterface } = require('node:readline');
 const { setTimeout: wait } = require('node:timers/promises');
 const { pathToFileURL } = require('node:url');
+const { promisify } = require('node:util');
 
 const failure = error => ({ status: 'error', error });
 const rejectPublication = error => ({ status: 'rejected', error });
 const profiles = new Map([['youtube1', '유튜브1'], ['youtube2', '유튜브2'], ['youtube3', '유튜브3']]);
 const pickerUrl = pathToFileURL(join(__dirname, '..', 'track-2-prototype', 'chrome-account.html')).href;
+const runWindowHelper = promisify(execFile);
+
+async function showChromeWindow(page) {
+  await page.bringToFront();
+  const python = process.env.TRACK2_PYTHON_EXE;
+  if (process.platform !== 'win32' || !python) return false;
+
+  const marker = `Track2Chrome-${randomBytes(16).toString('hex')}`;
+  const title = await page.evaluate(value => {
+    const previous = document.title;
+    document.title = value;
+    return previous;
+  }, marker).catch(() => null);
+  if (title === null) return false;
+  try {
+    await runWindowHelper(python, ['-B', join(__dirname, 'chrome_comment_input.py'), marker], {
+      windowsHide: true, timeout: 2500,
+    });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await page.evaluate(({ marker, title }) => {
+      if (document.title === marker) document.title = title;
+    }, { marker, title }).catch(() => {});
+  }
+}
 
 async function openLoginChrome(directory) {
   const executable = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA]
@@ -80,6 +109,12 @@ function matchingCommentLinks({ videoId, draft, account, previous }) {
   return previous ? null : links;
 }
 
+async function finishPublication(page, videoId, url) {
+  await wait(750);
+  if (!page.isClosed() && isVideo(page, videoId)) await page.close().catch(() => {});
+  return { status: 'published', url };
+}
+
 async function publishDraft(page, videoId, draft, account) {
   if (!account || page.isClosed() || !isVideo(page, videoId) || await accountImage(page) !== account) {
     return rejectPublication('입력한 영상이나 로그인 계정이 바뀌었습니다. 초안을 다시 입력해 주세요.');
@@ -90,7 +125,7 @@ async function publishDraft(page, videoId, draft, account) {
     const previous = await page.evaluate(matchingCommentLinks, match);
     if (previous.length) {
       const [existing] = await page.evaluate(matchingCommentLinks, { ...match, account });
-      if (existing) return { status: 'published', url: existing };
+      if (existing) return await finishPublication(page, videoId, existing);
     }
     const comments = page.locator('ytd-comments:visible').first();
     const editor = commentEditor(comments);
@@ -112,7 +147,7 @@ async function publishDraft(page, videoId, draft, account) {
     const deadline = Date.now() + 24000;
     while (!page.isClosed() && isVideo(page, videoId) && Date.now() < deadline) {
       const url = await page.evaluate(matchingCommentLinks, { ...match, previous }).catch(() => null);
-      if (url) return { status: 'published', url };
+      if (url) return await finishPublication(page, videoId, url);
       await wait(300);
     }
   } catch {
@@ -169,6 +204,7 @@ async function run() {
   const lines = createInterface({ input: process.stdin });
   const chromeRoot = process.env.TRACK2_CHROME_ROOT ?? join(process.env.LOCALAPPDATA, 'Track2MarketingAgent', 'Chrome');
   const contexts = new Map();
+  const managedPages = new WeakSet();
   const loginWindows = new Map();
   let pendingLogin;
   let pendingPost;
@@ -205,6 +241,9 @@ async function run() {
           const { page, account } = pendingPost;
           pendingPost = undefined;
           result = await publishDraft(page, videoId, draft, account);
+          if (result.status === 'published' && page.isClosed() && !page.context().pages().length) {
+            await page.context().close().catch(() => {});
+          }
           if (result.status !== 'published' && !page.isClosed() && isVideo(page, videoId)) {
             const image = await page.locator('ytd-comments:visible').first().locator('ytd-comments-header-renderer').first()
               .screenshot({ type: 'png', timeout: 2500 }).catch(() => null);
@@ -224,7 +263,7 @@ async function run() {
             picker = await chromium.launch({ ...options, args: ['--window-size=580,560'] });
             if (stopping) break;
             const pickerPage = await picker.newPage({ viewport: null, locale: 'ko-KR' });
-            await pickerPage.bringToFront();
+            await showChromeWindow(pickerPage);
             profile = await chooseProfile(pickerPage);
           } finally {
             await picker?.close().catch(() => {});
@@ -241,23 +280,32 @@ async function run() {
             result = await requestLogin(profile, directory, videoId, draft);
           } else {
             let context = contexts.get(profile);
+            let page;
             if (!context) {
               context = await chromium.launchPersistentContext(directory, { ...options, locale: 'ko-KR', viewport: null });
               contexts.set(profile, context);
               context.once('close', () => contexts.delete(profile));
+              const opened = context.pages();
+              if (opened.length === 1 && opened[0].url() === 'about:blank') page = opened[0];
             }
             if (stopping) break;
-            const page = context.pages().find(candidate => isVideo(candidate, videoId))
-              ?? context.pages().find(candidate => candidate.url() === 'about:blank') ?? await context.newPage();
+            page ??= context.pages().find(candidate => managedPages.has(candidate) && isVideo(candidate, videoId))
+              ?? await context.newPage();
+            managedPages.add(page);
+            const shown = await showChromeWindow(page);
             if (!isVideo(page, videoId)) {
               await page.goto(`https://www.youtube.com/watch?v=${videoId}&hl=ko`, { waitUntil: 'domcontentloaded', timeout: 15000 });
             }
-            await page.bringToFront();
+            if (!shown) await showChromeWindow(page);
             result = { ...await enterDraft(page, videoId, draft, 32, label), profile: label };
             if (result.status === 'login_required') {
-              await context.close();
-              if (stopping) break;
-              result = await requestLogin(profile, directory, videoId, draft);
+              if (context.pages().some(candidate => !managedPages.has(candidate))) {
+                result = failure(`${label}의 크롬 창을 닫은 뒤 댓글 달기를 다시 눌러 로그인해 주세요.`);
+              } else {
+                await context.close();
+                if (stopping) break;
+                result = await requestLogin(profile, directory, videoId, draft);
+              }
             } else {
               pendingLogin = undefined;
               if (result.status === 'entered') {
@@ -285,4 +333,4 @@ async function run() {
 
 if (require.main === module) run().catch(() => { process.exitCode = 1; });
 
-module.exports = { chooseProfile, enterDraft, publishDraft };
+module.exports = { chooseProfile, enterDraft, publishDraft, showChromeWindow };

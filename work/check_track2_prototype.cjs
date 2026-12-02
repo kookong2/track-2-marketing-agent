@@ -314,7 +314,8 @@ const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-
     await picker.getByRole('button', {name:/유튜브3/}).waitFor();
     await picker.close();
     assert.equal(await canceledChoice, null);
-    const composer = await browser.newPage();
+    const composerContext = await browser.newContext();
+    const composer = await composerContext.newPage();
     const testVideoId = '_Y2_l5AIMTE';
     const testVideoUrl = `https://www.youtube.com/watch?v=${testVideoId}`;
     await composer.route('https://www.youtube.com/**', route => route.fulfill({
@@ -336,6 +337,11 @@ const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-
         </ytd-comments-header-renderer></ytd-comments>`,
     }));
     await composer.goto(testVideoUrl);
+    const masthead = composer.locator('ytd-masthead');
+    const signedInHeader = await masthead.innerHTML();
+    await masthead.evaluate(node => {node.innerHTML = '<a href="https://accounts.google.com/">로그인</a>';});
+    assert.equal((await enterDraft(composer, testVideoId, chosen, 0)).status, 'login_required');
+    await masthead.evaluate((node, html) => {node.innerHTML = html;}, signedInHeader);
     const editor = composer.locator('#contenteditable-root');
     assert.deepEqual(await enterDraft(composer, testVideoId, chosen, 0), {status:'entered'});
     assert.equal(await editor.innerText(), chosen);
@@ -344,6 +350,7 @@ const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-
     assert.equal(await editor.innerText(), chosen);
     assert.equal(await composer.locator('body').getAttribute('data-published'), null);
     assert.equal((await publishDraft(composer, testVideoId, chosen, 'https://yt3.ggpht.com/other-avatar')).status, 'rejected');
+    assert.equal(composer.isClosed(), false);
     assert.equal(await composer.locator('body').getAttribute('data-published'), null);
     await composer.locator('ytd-comments').evaluate((comments, draft) => {
       const older = document.createElement('ytd-comment-thread-renderer');
@@ -351,10 +358,11 @@ const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-
       older.querySelector('#content-text').textContent = draft;
       comments.append(older);
     }, chosen);
+    const otherTab = await composerContext.newPage();
     assert.deepEqual(await publishDraft(composer, testVideoId, chosen, 'https://yt3.ggpht.com/test-avatar'),
       {status:'published', url:'https://www.youtube.com/watch?v=_Y2_l5AIMTE&lc=fixture-comment'});
-    await composer.locator('ytd-masthead').evaluate(node => {node.innerHTML = '<a href="https://accounts.google.com/">로그인</a>';});
-    assert.equal((await enterDraft(composer, testVideoId, chosen, 0)).status, 'login_required');
+    assert.equal(composer.isClosed(), true);
+    assert.equal(otherTab.isClosed(), false);
     console.log('PASS: draft workflow, isolated Chrome profile and composer, automatic publication, and verified publication history');
   } finally {
     await browser.close();

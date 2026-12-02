@@ -1,9 +1,64 @@
 import json
 import os
+import re
 import subprocess
+import sys
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Lock, Thread
+from time import monotonic, sleep
+
+
+def raise_chrome_window(marker):
+    if os.name != "nt" or not re.fullmatch(r"Track2Chrome-[0-9a-f]{32}", marker):
+        return False
+
+    from ctypes import WINFUNCTYPE, WinDLL, create_unicode_buffer, wintypes
+
+    win = WinDLL("user32")
+    window_callback = WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    win.EnumWindows.argtypes = (window_callback, wintypes.LPARAM)
+    win.GetClassNameW.argtypes = win.GetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPWSTR, wintypes.INT)
+    win.IsWindowVisible.argtypes = win.IsIconic.argtypes = win.SetForegroundWindow.argtypes = (wintypes.HWND,)
+    win.ShowWindowAsync.argtypes = win.GetWindowLongW.argtypes = (wintypes.HWND, wintypes.INT)
+    win.SetWindowPos.argtypes = (wintypes.HWND, wintypes.HWND, wintypes.INT, wintypes.INT,
+                                 wintypes.INT, wintypes.INT, wintypes.UINT)
+    matches = []
+    title = create_unicode_buffer(256)
+    kind = create_unicode_buffer(64)
+
+    @window_callback
+    def find_window(hwnd, _):
+        if (win.IsWindowVisible(hwnd) and win.GetClassNameW(hwnd, kind, len(kind))
+                and kind.value == "Chrome_WidgetWin_1" and win.GetWindowTextW(hwnd, title, len(title))
+                and (title.value == marker or title.value.startswith(marker + " - "))):
+            matches.append(hwnd)
+        return True
+
+    deadline = monotonic() + 1.5
+    while monotonic() < deadline:
+        win.EnumWindows(find_window, 0)
+        if matches:
+            break
+        sleep(0.05)
+    if len(matches) != 1:
+        return False
+
+    hwnd = matches[0]
+    if win.IsIconic(hwnd):
+        win.ShowWindowAsync(hwnd, 9)  # SW_RESTORE
+    if win.SetForegroundWindow(hwnd) or win.GetWindowLongW(hwnd, -20) & 0x8:  # GWL_EXSTYLE, WS_EX_TOPMOST
+        return True
+
+    # Briefly raise the window when Windows reserves keyboard focus for another process.
+    flags = 0x1 | 0x2 | 0x10 | 0x200  # Preserve size, position, focus and owner order.
+    if not win.SetWindowPos(hwnd, -1, 0, 0, 0, 0, flags):  # HWND_TOPMOST
+        return False
+    try:
+        win.SetForegroundWindow(hwnd)
+    finally:
+        win.SetWindowPos(hwnd, -2, 0, 0, 0, 0, flags)  # HWND_NOTOPMOST
+    return True
 
 
 class ChromeCommentInput:
@@ -41,6 +96,7 @@ class ChromeCommentInput:
         self.stop()
         env = {key: value for key, value in os.environ.items()
                if key not in {"YOUTUBE_API_KEY", "GEMINI_API_KEY"}}
+        env["TRACK2_PYTHON_EXE"] = sys.executable
         self.process = subprocess.Popen(
             [os.getenv("TRACK2_NODE_EXE") or "node", str(Path(__file__).with_suffix(".cjs"))],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -83,3 +139,7 @@ class ChromeCommentInput:
                 pass
         with self.lock:
             self.stop()
+
+
+if __name__ == "__main__":
+    sys.exit(0 if len(sys.argv) == 2 and raise_chrome_window(sys.argv[1]) else 1)
