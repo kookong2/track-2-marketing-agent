@@ -102,8 +102,9 @@ class PreviewHandler(SimpleHTTPRequestHandler):
 
     def enter_comment_draft(self, request):
         video_id, draft = request.get("video_id"), request.get("draft")
-        if (set(request) != {"video_id", "draft"} or not isinstance(video_id, str)
-                or not VIDEO_ID.fullmatch(video_id) or not isinstance(draft, str)):
+        resume = request.get("resume", False)
+        if (set(request) - {"video_id", "draft", "resume"} or not isinstance(video_id, str)
+                or not VIDEO_ID.fullmatch(video_id) or not isinstance(draft, str) or type(resume) is not bool):
             self.send_json(400, {"error": "영상을 불러와 생성된 초안을 선택해 주세요."})
             return
         with self.server.draft_lock:
@@ -112,7 +113,7 @@ class PreviewHandler(SimpleHTTPRequestHandler):
         if not exists:
             self.send_json(400, {"error": "이 영상의 초안을 새로 생성한 뒤 다시 시도해 주세요."})
             return
-        self.send_json(200, self.server.chrome_input.enter(video_id, draft))
+        self.send_json(200, self.server.chrome_input.enter(video_id, draft, resume))
 
     def import_video(self, request):
         try:

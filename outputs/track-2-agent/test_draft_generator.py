@@ -476,11 +476,14 @@ class DraftGeneratorTests(unittest.TestCase):
                     chrome_input.enter.return_value = {"status": "entered", "profile": "유튜브1"}
                     self.assertEqual(send(origin="https://example.net")[0], 403)
                     self.assertEqual(send(profile="youtube1")[0], 400)
+                    self.assertEqual(send(resume="true")[0], 400)
                     self.assertEqual(send(draft="서버에서 생성하지 않은 입력")[0], 400)
                     self.assertEqual(send(video_id="newvid00001")[0], 400)
                     chrome_input.enter.assert_not_called()
                     self.assertEqual(send(), (200, {"status": "entered", "profile": "유튜브1"}))
-                    chrome_input.enter.assert_called_once_with(video_id, draft)
+                    chrome_input.enter.assert_called_once_with(video_id, draft, False)
+                    self.assertEqual(send(resume=True)[0], 200)
+                    chrome_input.enter.assert_called_with(video_id, draft, True)
             finally:
                 server.shutdown()
                 thread.join(timeout=3)

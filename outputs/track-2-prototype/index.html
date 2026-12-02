@@ -245,6 +245,7 @@
           <button id="mock-post" class="text-button" hidden disabled>모의 게시</button>
         </div>
         <p id="chrome-input-status" class="sub" role="status"></p>
+        <button id="choose-other-account" class="text-button" hidden disabled>다른 계정 선택</button>
         <ol class="phases" aria-label="실행 단계" hidden><li>프로필 열기</li><li>댓글 입력</li><li>게시 완료</li></ol>
         <button id="view-comment" class="text-button" aria-controls="comment-receipt" aria-expanded="false" hidden>댓글 보기</button>
         <p id="comment-receipt" class="sub" hidden></p>
@@ -269,6 +270,7 @@
   const draftTone = $('draft-tone');
   let video, lastTranscript, draftStart;
   let drafts = [], draftChoice = 0, recommending = false, generating = false, posting = false, testingInput = false;
+  let loginPending = false;
   let updatePending = false;
   const desktop = window.chrome?.webview;
   if (desktop) {
@@ -313,6 +315,7 @@
     $('check-update').disabled = updatePending || busy;
     $('recommend-video').disabled = $('import-video').disabled = $('select-video').disabled = busy;
     $('post').disabled = !drafts.length || busy || posted || postedDrafts.size >= 10;
+    $('choose-other-account').disabled = $('post').disabled;
     $('mock-post').hidden = !drafts.length || posted;
     $('mock-post').disabled = $('post').disabled;
     $('draft-choices').disabled = $('regenerate').disabled = $('caption-manual').disabled = busy || posted;
@@ -324,7 +327,7 @@
     seenVideos.add(video.video_id);
     try { localStorage.setItem(seenKey, JSON.stringify([...seenVideos])); } catch {}
     drafts = [];
-    text('chrome-input-status', '');
+    resetChromeInput();
     $('select-video').checked = false;
     text('video-title', video.title);
     text('video-meta', `${video.channel} · ${video.published}`);
@@ -420,7 +423,7 @@
     draftStart = startSeconds;
     const reuseTime = Number.isInteger(startSeconds);
     drafts = [];
-    text('chrome-input-status', '');
+    resetChromeInput();
     $('draft-state').hidden = false;
     $('draft-panel').hidden = $('draft-retry').hidden = $('post-preview').hidden = $('caption-form').hidden = true;
     const progress = video.needs_transcript && transcript === undefined
@@ -555,24 +558,39 @@
   });
   $('draft-choices').addEventListener('change', event => {
     draftChoice = Number(event.target.value);
-    text('chrome-input-status', '');
+    resetChromeInput();
     renderPosting();
   });
 
-  $('post').addEventListener('click', async () => {
+  function setLoginPending(pending) {
+    loginPending = pending;
+    text('post', pending ? '로그인 후 계속' : '댓글 달기');
+    $('choose-other-account').hidden = !pending;
+  }
+
+  function resetChromeInput() {
+    setLoginPending(false);
+    text('chrome-input-status', '');
+  }
+
+  async function runCommentInput(resume) {
     if ($('post').disabled) return;
     testingInput = true;
     text('chrome-input-status', '');
-    setPhase(0, '크롬에서 계정 선택');
+    setPhase(resume ? 1 : 0, resume ? '로그인 확인 중' : '크롬에서 계정 선택');
     updateControls();
     try {
+      const payload = {video_id:video.video_id, draft:drafts[draftChoice]};
+      if (resume) payload.resume = true;
       const response = await fetch('/api/comment-input', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({video_id:video.video_id, draft:drafts[draftChoice]}),
+        body:JSON.stringify(payload),
       });
       const result = await response.json();
       const entered = response.ok && result.status === 'entered';
-      setPhase(-1, entered ? '초안 입력 완료' : '게시 대기');
+      const needsLogin = response.ok && result.status === 'login_opened';
+      setLoginPending(needsLogin);
+      setPhase(-1, needsLogin ? '로그인 연결 대기' : entered ? '초안 입력 완료' : '게시 대기');
       text('chrome-input-status', entered
         ? `${result.profile} 초안 입력 완료. 크롬에서 내용을 확인해 주세요.`
         : result.message || result.error || '전용 크롬 창을 확인해 주세요.');
@@ -583,7 +601,9 @@
       testingInput = false;
       updateControls();
     }
-  });
+  }
+  $('post').addEventListener('click', () => runCommentInput(loginPending));
+  $('choose-other-account').addEventListener('click', () => runCommentInput(false));
 
   function setPhase(index, label) {
     text('post-status', label);
@@ -625,6 +645,7 @@
   $('mock-post').addEventListener('click', async () => {
     if ($('mock-post').disabled) return;
     posting = true;
+    resetChromeInput();
     updateControls();
     text('post-caption', '댓글 입력 · 모의');
     text('post-draft', '');

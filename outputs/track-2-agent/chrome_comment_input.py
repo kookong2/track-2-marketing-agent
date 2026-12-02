@@ -11,13 +11,13 @@ class ChromeCommentInput:
         self.process = None
         self.lock = Lock()
 
-    def enter(self, video_id, draft):
+    def enter(self, video_id, draft, resume=False):
         if not self.lock.acquire(blocking=False):
             return {"status": "error", "error": "다른 초안을 입력 중입니다. 완료 후 다시 시도해 주세요."}
         try:
             if self.process is None or self.process.poll() is not None:
                 self.start()
-            self.process.stdin.write(json.dumps({"video_id": video_id, "draft": draft}) + "\n")
+            self.process.stdin.write(json.dumps({"video_id": video_id, "draft": draft, "resume": resume}) + "\n")
             self.process.stdin.flush()
             return self.responses.get(timeout=190)
         except FileNotFoundError:

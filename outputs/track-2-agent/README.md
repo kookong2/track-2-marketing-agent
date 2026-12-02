@@ -24,11 +24,11 @@ python -B .\preview_server.py --port 4188
 
 ## 크롬 계정 선택과 댓글 입력
 
-과제용 계정은 처음 한 번 일반 크롬 창에서 로그인합니다. 대시보드가 열어 둔 유튜브1 창을 닫고, Windows 파일 탐색기에서 [open-youtube1-login.cmd](./open-youtube1-login.cmd)를 더블클릭합니다. 열린 유튜브에서 과제용 계정으로 로그인한 뒤 그 창을 닫습니다. Google은 자동 제어 중인 브라우저에서 로그인을 제한할 수 있습니다. [Google 로그인 안내](https://support.google.com/accounts/answer/7675428?hl=ko)
+처음 쓰는 계정을 선택하면 앱이 해당 프로필의 일반 크롬 창을 엽니다. 열린 유튜브 창에서 직접 로그인하고 그 창을 닫은 뒤 대시보드의 **로그인 후 계속**을 누릅니다. Google은 소프트웨어가 자동 제어하는 브라우저에서 로그인을 제한할 수 있습니다. [Google 로그인 안내](https://support.google.com/accounts/answer/7675428?hl=ko&co=GENIE.Platform%3DDesktop)
 
 초안을 선택한 다음 **댓글 달기**를 누르면 크롬에 계정 선택 화면이 뜹니다. **유튜브1**을 누르면 그 전용 프로필에서 선택한 영상이 열리고, 앱이 초안을 한 글자씩 댓글 입력란에 넣습니다. 크롬에서 계정과 입력한 내용을 확인할 수 있습니다. 입력란에 다른 글이 있으면 기존 내용을 보존합니다. 대시보드의 **모의 게시**는 별도 테스트 기능입니다.
 
-전용 프로필은 `%LOCALAPPDATA%\Track2MarketingAgent\Chrome` 안에 계정별로 저장됩니다. 유튜브2·3을 처음 연결할 때는 에이전트 스크립트 폴더에서 `.\open-youtube1-login.cmd youtube2` 또는 `.\open-youtube1-login.cmd youtube3`을 실행하고 해당 계정으로 로그인한 뒤 창을 닫습니다. 이 기능에는 Node.js, 설치된 Google Chrome과 Playwright가 필요합니다. Playwright를 다른 위치에 설치했다면 서버를 시작하는 PowerShell에서 `NODE_PATH`에 해당 `node_modules` 경로를 지정합니다. [Playwright 프로필 안내](https://playwright.dev/docs/api/class-browsertype#browser-type-launch-persistent-context)
+전용 프로필은 `%LOCALAPPDATA%\Track2MarketingAgent\Chrome` 안에 계정별로 저장됩니다. 이 기능에는 Node.js, 설치된 Google Chrome과 Playwright가 필요합니다. Playwright를 다른 위치에 설치했다면 서버를 시작하는 PowerShell에서 `NODE_PATH`에 해당 `node_modules` 경로를 지정합니다. [Playwright 프로필 안내](https://playwright.dev/docs/api/class-browsertype#browser-type-launch-persistent-context)
 
 ## 명령줄에서 실행하기
 

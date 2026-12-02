@@ -1,4 +1,7 @@
 const { join } = require('node:path');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const { existsSync } = require('node:fs');
 const { createInterface } = require('node:readline');
 const { setTimeout: wait } = require('node:timers/promises');
 const { pathToFileURL } = require('node:url');
@@ -6,6 +9,21 @@ const { pathToFileURL } = require('node:url');
 const failure = error => ({ status: 'error', error });
 const profiles = new Map([['youtube1', '유튜브1'], ['youtube2', '유튜브2'], ['youtube3', '유튜브3']]);
 const pickerUrl = pathToFileURL(join(__dirname, '..', 'track-2-prototype', 'chrome-account.html')).href;
+
+async function openLoginChrome(directory) {
+  const executable = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA]
+    .filter(Boolean)
+    .map(folder => join(folder, 'Google', 'Chrome', 'Application', 'chrome.exe'))
+    .find(existsSync);
+  if (!executable) throw Object.assign(new Error('Google Chrome을 찾지 못했습니다.'), { code: 'CHROME_NOT_FOUND' });
+
+  const browser = spawn(executable, [
+    `--user-data-dir=${directory}`, '--new-window', '--disable-background-mode', 'https://www.youtube.com/?hl=ko',
+  ], { detached: true, stdio: 'ignore' });
+  await once(browser, 'spawn');
+  browser.unref();
+  return browser;
+}
 
 async function chooseProfile(page) {
   try {
@@ -75,10 +93,24 @@ async function enterDraft(page, videoId, draft, typingDelay = 32, profileLabel =
 
 async function run() {
   const lines = createInterface({ input: process.stdin });
+  const chromeRoot = process.env.TRACK2_CHROME_ROOT ?? join(process.env.LOCALAPPDATA, 'Track2MarketingAgent', 'Chrome');
   const contexts = new Map();
+  const loginWindows = new Map();
+  let pendingLogin;
   let picker;
   let stopping = false;
   const closeBrowsers = () => Promise.allSettled([picker?.close(), ...Array.from(contexts.values(), context => context.close())]);
+  const loginRunning = profile => {
+    const browser = loginWindows.get(profile);
+    return browser?.exitCode === null && browser.signalCode === null;
+  };
+  const requestLogin = async (profile, directory, videoId, draft) => {
+    if (!loginRunning(profile)) loginWindows.set(profile, await openLoginChrome(directory));
+    pendingLogin = { profile, videoId, draft };
+    const label = profiles.get(profile);
+    return { status: 'login_opened', profile: label,
+      message: `${label} 로그인용 크롬 창에서 로그인한 뒤 그 창을 닫고 앱의 로그인 후 계속을 눌러 주세요.` };
+  };
   lines.once('close', () => {
     stopping = true;
     void closeBrowsers();
@@ -86,50 +118,68 @@ async function run() {
   for await (const line of lines) {
     let result;
     try {
-      const { video_id: videoId, draft } = JSON.parse(line);
+      const { video_id: videoId, draft, resume = false } = JSON.parse(line);
       if (typeof videoId !== 'string' || !/^[A-Za-z0-9_-]{11}$/.test(videoId)
-          || typeof draft !== 'string' || !draft.trim() || /[\r\n]/.test(draft) || Array.from(draft).length > 120) {
+          || typeof draft !== 'string' || !draft.trim() || /[\r\n]/.test(draft) || Array.from(draft).length > 120
+          || typeof resume !== 'boolean') {
         result = failure('올바른 영상과 댓글 초안이 필요합니다.');
+      } else if (resume && (pendingLogin?.videoId !== videoId || pendingLogin?.draft !== draft)) {
+        result = failure('진행 중인 로그인 연결이 없습니다. 댓글 달기에서 계정을 다시 골라 주세요.');
       } else {
         const { chromium } = require('playwright');
         const options = { channel: 'chrome', headless: false, chromiumSandbox: true, timeout: 15000 };
-        let profile;
-        try {
-          picker = await chromium.launch({ ...options, args: ['--window-size=580,560'] });
-          if (stopping) break;
-          const pickerPage = await picker.newPage({ viewport: null, locale: 'ko-KR' });
-          await pickerPage.bringToFront();
-          profile = await chooseProfile(pickerPage);
-        } finally {
-          await picker?.close().catch(() => {});
-          picker = undefined;
+        let profile = pendingLogin?.profile;
+        if (!resume) {
+          pendingLogin = undefined;
+          try {
+            picker = await chromium.launch({ ...options, args: ['--window-size=580,560'] });
+            if (stopping) break;
+            const pickerPage = await picker.newPage({ viewport: null, locale: 'ko-KR' });
+            await pickerPage.bringToFront();
+            profile = await chooseProfile(pickerPage);
+          } finally {
+            await picker?.close().catch(() => {});
+            picker = undefined;
+          }
         }
         if (stopping) break;
         if (!profile) {
           result = { status: 'canceled', message: '계정 선택을 취소했습니다. 다시 열려면 댓글 달기를 눌러 주세요.' };
         } else {
           const label = profiles.get(profile);
-          let context = contexts.get(profile);
-          if (!context) {
-            const directory = join(process.env.LOCALAPPDATA, 'Track2MarketingAgent', 'Chrome', profile);
-            context = await chromium.launchPersistentContext(directory, { ...options, locale: 'ko-KR', viewport: null });
-            contexts.set(profile, context);
-            context.once('close', () => contexts.delete(profile));
+          const directory = join(chromeRoot, profile);
+          if (loginRunning(profile) || !existsSync(join(directory, 'Local State'))) {
+            result = await requestLogin(profile, directory, videoId, draft);
+          } else {
+            let context = contexts.get(profile);
+            if (!context) {
+              context = await chromium.launchPersistentContext(directory, { ...options, locale: 'ko-KR', viewport: null });
+              contexts.set(profile, context);
+              context.once('close', () => contexts.delete(profile));
+            }
+            if (stopping) break;
+            const page = context.pages().find(candidate => isVideo(candidate, videoId))
+              ?? context.pages().find(candidate => candidate.url() === 'about:blank') ?? await context.newPage();
+            if (!isVideo(page, videoId)) {
+              await page.goto(`https://www.youtube.com/watch?v=${videoId}&hl=ko`, { waitUntil: 'domcontentloaded', timeout: 15000 });
+            }
+            await page.bringToFront();
+            result = { ...await enterDraft(page, videoId, draft, 32, label), profile: label };
+            if (result.status === 'login_required') {
+              await context.close();
+              if (stopping) break;
+              result = await requestLogin(profile, directory, videoId, draft);
+            } else {
+              pendingLogin = undefined;
+            }
           }
-          if (stopping) break;
-          const page = context.pages().find(candidate => isVideo(candidate, videoId))
-            ?? context.pages().find(candidate => candidate.url() === 'about:blank') ?? await context.newPage();
-          if (!isVideo(page, videoId)) {
-            await page.goto(`https://www.youtube.com/watch?v=${videoId}&hl=ko`, { waitUntil: 'domcontentloaded', timeout: 15000 });
-          }
-          await page.bringToFront();
-          result = { ...await enterDraft(page, videoId, draft, 32, label), profile: label };
         }
       }
     } catch (error) {
       result = error.code === 'MODULE_NOT_FOUND'
         ? failure('크롬 입력 테스트에 필요한 Playwright를 찾지 못했습니다.')
         : failure('전용 크롬 창을 열지 못했습니다. 선택한 프로필 창이 이미 열려 있다면 닫고 다시 시도해 주세요.');
+      if (error.code === 'CHROME_NOT_FOUND') result = failure(error.message);
     }
     if (stopping) break;
     process.stdout.write(`${JSON.stringify(result)}\n`);
