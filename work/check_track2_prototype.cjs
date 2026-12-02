@@ -61,18 +61,16 @@ const { enterDraft } = require('../outputs/track-2-agent/chrome_comment_input.cj
       requests.push(payload);
       if (['newvid00001','direct00001'].includes(payload.video_id)) {
         if (payload.video_id === 'direct00001' && !payload.refresh && !payload.transcript) {
-          return route.fulfill({json:{status:'needs_review',reason:'영상 발언을 확인하지 못했습니다.',drafts:[]}});
+          return route.fulfill({json:{status:'needs_review',reason:'댓글에 넣을 재생 시간을 확인하지 못했습니다.',drafts:[]}});
         }
         const quote = '궁합은 어떤가요?';
         const draft = '결혼 시기를 이야기하다 서로의 궁합을 묻는 장면이 인상적이네요. 붉은실 운명원에서는 이런 궁합을 어떻게 풀어볼까요?';
-        const hasTime = payload.transcript || payload.video_id === 'newvid00001';
         return route.fulfill({json:{
           status:'ready', issue:'두 사람의 궁합과 결혼 시기가 궁금하다.',
           evidence:{
-            source:payload.transcript ? 'caption' : 'video_speech', quote,
-            ...(hasTime ? {start_seconds:1369, timestamp:'22:49'} : {start_seconds:null}),
+            source:payload.transcript ? 'caption' : 'video_speech', quote, start_seconds:1369, timestamp:'22:49',
           },
-          drafts:[hasTime ? `22:49 ${draft}` : draft],
+          drafts:[`22:49 ${draft}`],
         }});
       }
       return route.fulfill({json:{
@@ -240,17 +238,18 @@ const { enterDraft } = require('../outputs/track-2-agent/chrome_comment_input.cj
     await button('불러오기').click();
     await page.getByRole('radio',{name:/링크로 불러온 커플 상담/}).waitFor();
     assert.equal(await page.getByRole('radio',{name:/링크로 불러온 커플 상담/}).isChecked(), true);
-    await page.getByText('영상 발언을 확인하지 못했습니다.').waitFor();
+    await page.getByText('댓글에 넣을 재생 시간을 확인하지 못했습니다.').waitFor();
     assert.deepEqual(requests.at(-1), {video_id:'direct00001',refresh:false});
     assert.equal(await page.getByLabel('유튜브 자막',{exact:true}).isVisible(), true);
     assert.equal(await button('댓글 달기').isEnabled(), false);
     await button('초안 생성 다시 시도').click();
     await page.getByText('초안 준비됨').waitFor();
     assert.deepEqual(requests.at(-1), {video_id:'direct00001',refresh:true});
-    assert.equal(await page.locator('#watch-original').getAttribute('href'), 'https://www.youtube.com/watch?v=direct00001&t=0s');
+    assert.equal(await page.locator('#watch-original').getAttribute('href'), 'https://www.youtube.com/watch?v=direct00001&t=1369s');
     assert.equal(await button('영상 재생').isVisible(), false);
-    assert.equal(await page.locator('#evidence-time').textContent(), '영상 발화 자동 분석');
-    assert.equal(await page.locator('#post-draft a').count(), 0);
+    assert.equal(await page.locator('#evidence-time').textContent(), '영상 발화 자동 분석 · 22:49');
+    assert.equal(await page.locator('#post-draft a').getAttribute('href'),
+      'https://www.youtube.com/watch?v=direct00001&t=1369s');
     assert.equal(await page.locator('.workspace').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length), 1);
     assert.equal(await page.locator('.workspace > section:visible').count(), 3);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);

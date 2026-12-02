@@ -46,8 +46,9 @@ def generate_gemini(prompt, material, schema, *, api_key=None, video_url=None, v
     )
     request.add_unredirected_header("X-goog-api-key", key)
 
+    timeout = 9 if video_clip is not None else 32 if video_url else 45
     try:
-        with urlopen(request, timeout=45) as response:
+        with urlopen(request, timeout=timeout) as response:
             result = json.load(response)
     except HTTPError as error:
         detail = {
