@@ -91,10 +91,6 @@
   .history-panel:has(.table-wrap[hidden]) { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; }
   .history-panel h3 { font-size:16px; }
   .history-panel details img { display:block; max-width:min(100%, 240px); margin-top:4px; border:1px solid var(--line); }
-  #publish-dialog { width:min(32rem, calc(100% - 24px)); padding:20px; border:1px solid var(--line); border-radius:9px; color:var(--ink); }
-  #publish-dialog::backdrop { background:#17233480; }
-  #publish-dialog form { display:grid; gap:8px; overflow-wrap:anywhere; }
-  #publish-dialog .row { justify-content:flex-end; gap:12px; }
   .table-wrap { overflow-x:auto; }
   td { vertical-align:top; overflow-wrap:anywhere; }
   td:first-child,td:nth-child(3) { white-space:nowrap; }
@@ -238,7 +234,7 @@
 
     <section id="screen-3" class="screen" aria-labelledby="stage-3-title">
       <div class="row"><h2 id="stage-3-title" ><small>03</small>댓글 달기</h2><span id="daily-count" class="badge">오늘 0 / 10건</span></div>
-      <p class="sub post-note" id="post-note">크롬에서 계정을 고르고 초안을 확인한 뒤 앱에서 게시할 수 있습니다.</p>
+      <p class="sub post-note" id="post-note">크롬에서 계정을 고르면 선택한 초안이 유튜브에 게시됩니다.</p>
       <div class="work-body panel">
         <div id="post-preview" hidden>
           <p id="post-caption" class="field">게시할 댓글</p>
@@ -255,7 +251,6 @@
         <button id="view-comment" class="text-button" aria-controls="comment-receipt" aria-expanded="false" hidden>댓글 보기</button>
         <p id="comment-receipt" class="sub" hidden></p>
         <button id="post" class="primary" aria-describedby="post-note" disabled>댓글 달기</button>
-        <button id="publish" class="primary" hidden disabled>게시 진행</button>
       </div>
     </section>
     </div>
@@ -265,15 +260,6 @@
 
   </main>
 </div>
-<dialog id="publish-dialog" aria-labelledby="publish-title">
-  <form method="dialog">
-    <h3 id="publish-title">유튜브 댓글 게시 확인</h3>
-    <p id="confirm-video"></p>
-    <p id="confirm-profile" class="sub"></p>
-    <p id="confirm-draft" class="draft"></p>
-    <div class="row"><button class="text-button" value="cancel" autofocus>취소</button><button class="primary" value="publish">게시 확인</button></div>
-  </form>
-</dialog>
 <script>
   const $ = id => document.getElementById(id);
   const text = (id, value) => { $(id).textContent = value; };
@@ -287,7 +273,7 @@
   const draftTone = $('draft-tone');
   let video, lastTranscript, draftStart;
   let drafts = [], draftChoice = 0, recommending = false, generating = false, posting = false, testingInput = false;
-  let loginPending = false, publication = null, publishedCount = 0;
+  let loginPending = false, publishedCount = 0;
   let updatePending = false;
   const desktop = window.chrome?.webview;
   if (desktop) {
@@ -334,8 +320,6 @@
     const publicationBlocked = blockedPublications.has(video?.video_id) || publishedCount >= 10;
     $('post').disabled = !drafts.length || busy || posted || publicationBlocked;
     $('choose-other-account').disabled = $('post').disabled;
-    $('publish').hidden = !publication;
-    $('publish').disabled = !publication || $('post').disabled;
     $('mock-post').hidden = !drafts.length || posted;
     $('mock-post').disabled = !drafts.length || busy || posted || postedDrafts.size >= 10;
     $('draft-choices').disabled = $('regenerate').disabled = $('caption-manual').disabled = busy || posted;
@@ -590,7 +574,6 @@
   }
 
   function resetChromeInput() {
-    publication = null;
     setLoginPending(false);
     text('chrome-input-status', '');
   }
@@ -598,9 +581,8 @@
   async function runCommentInput(resume) {
     if ($('post').disabled) return;
     testingInput = true;
-    publication = null;
     text('chrome-input-status', '');
-    setPhase(resume ? 1 : 0, resume ? '로그인 확인 중' : '크롬에서 계정 선택');
+    setPhase(resume ? 1 : 0, resume ? '로그인 확인 중' : '크롬에서 게시 계정 선택');
     updateControls();
     try {
       const payload = {video_id:video.video_id, draft:drafts[draftChoice]};
@@ -613,10 +595,13 @@
       const entered = response.ok && result.status === 'entered';
       const needsLogin = response.ok && result.status === 'login_opened';
       setLoginPending(needsLogin);
+      if (entered && result.ticket) {
+        await publishComment(result.ticket);
+        return;
+      }
       setPhase(-1, needsLogin ? '로그인 연결 대기' : entered ? '초안 입력 완료' : '게시 대기');
-      if (entered && result.ticket) publication = {ticket:result.ticket, profile:result.profile};
       text('chrome-input-status', entered
-        ? `${result.profile} 초안 입력 완료. ${publication ? '크롬에서 내용을 확인해 주세요.' : '앱에서 게시할 계정을 확인할 수 없습니다.'}`
+        ? `${result.profile} 초안 입력 완료. 앱에서 게시할 계정을 확인할 수 없습니다.`
         : result.message || result.error || '전용 크롬 창을 확인해 주세요.');
     } catch {
       setPhase(-1, '게시 대기');
@@ -629,25 +614,8 @@
   $('post').addEventListener('click', () => runCommentInput(loginPending));
   $('choose-other-account').addEventListener('click', () => runCommentInput(false));
 
-  const publishDialog = $('publish-dialog');
-  $('publish').addEventListener('click', () => {
-    if ($('publish').disabled) return;
-    text('confirm-video', video.title);
-    text('confirm-profile', `크롬 프로필 · ${publication.profile}`);
-    text('confirm-draft', drafts[draftChoice]);
-    publishDialog.returnValue = '';
-    publishDialog.showModal();
-  });
-  publishDialog.addEventListener('close', () => {
-    if (publishDialog.returnValue === 'publish' && !$('publish').disabled) publishComment();
-  });
-
-  async function publishComment() {
-    const {ticket} = publication;
-    posting = true;
-    resetChromeInput();
+  async function publishComment(ticket) {
     setPhase(-1, '유튜브에서 게시 결과 확인 중');
-    updateControls();
     try {
       const response = await fetch('/api/comment-publish', {
         method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ticket}),
@@ -661,8 +629,6 @@
       text('chrome-input-status', '게시 결과를 받지 못했습니다. 유튜브에서 댓글을 먼저 확인해 주세요.');
     } finally {
       await loadPublications();
-      posting = false;
-      updateControls();
     }
   }
 

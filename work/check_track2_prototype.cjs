@@ -25,7 +25,7 @@ const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-
       chromeRequests.push(route.request().postDataJSON());
       return route.fulfill({json:chromeRequests.length === 1
         ? {status:'login_opened', profile:'유튜브1', message:'유튜브1 로그인 창을 열었습니다.'}
-        : {status:'entered', profile:'유튜브1', ticket:'test-ticket'}});
+        : {status:'entered', profile:'유튜브1', ...(chromeRequests.length > 2 ? {ticket:'test-ticket'} : {})}});
     });
     await page.route('**/api/publications', route => route.fulfill({json:{items:published, count:published.length}}));
     await page.route('**/api/comment-publish', route => {
@@ -196,13 +196,8 @@ const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-
     assert.deepEqual(chromeRequests[0], {video_id:initialVideoId, draft:chosen});
     assert.equal(await button('다른 계정 선택').isVisible(), true);
     await button('로그인 후 계속').click();
-    await page.getByText('유튜브1 초안 입력 완료. 크롬에서 내용을 확인해 주세요.', {exact:true}).waitFor();
+    await page.getByText('유튜브1 초안 입력 완료. 앱에서 게시할 계정을 확인할 수 없습니다.', {exact:true}).waitFor();
     assert.deepEqual(chromeRequests[1], {...chromeRequests[0], resume:true});
-    await button('게시 진행').click();
-    assert.equal(await page.getByRole('dialog', {name:'유튜브 댓글 게시 확인'}).isVisible(), true);
-    assert.equal(await page.locator('#confirm-draft').innerText(), chosen);
-    await page.getByRole('dialog').getByRole('button', {name:'취소',exact:true}).click();
-    assert.equal(await page.getByRole('dialog').isVisible(), false);
     assert.equal(publishRequests.length, 0);
     assert.equal(await page.locator('#history tr').count(), 0);
     await button('모의 게시').click();
@@ -254,12 +249,10 @@ const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-
     assert.equal(await button('댓글 달기').isEnabled(), true);
     assert.equal(await page.locator('#history tr').count(), 1);
     await button('댓글 달기').click();
-    await button('게시 진행').click();
-    assert.equal(await page.locator('#confirm-video').innerText(), '요즘 커플 궁합 이야기');
-    assert.match(await page.locator('#confirm-profile').innerText(), /유튜브1/);
-    await button('게시 확인').click();
     const receipt = page.getByRole('link', {name:'댓글 열기', exact:true});
     assert.equal(await receipt.getAttribute('href'), 'https://www.youtube.com/watch?v=newvid00001&lc=fixture-comment');
+    assert.equal(await button('게시 진행').count(), 0);
+    assert.equal(await page.getByRole('dialog').count(), 0);
     assert.equal(publishRequests.length, 1);
     assert.equal(await page.locator('#daily-count').innerText(), '오늘 1 / 10건');
     await page.waitForFunction(() => document.querySelector('#post').disabled);
@@ -355,7 +348,7 @@ const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-
       {status:'published', url:'https://www.youtube.com/watch?v=_Y2_l5AIMTE&lc=fixture-comment'});
     await composer.locator('ytd-masthead').evaluate(node => {node.innerHTML = '<a href="https://accounts.google.com/">로그인</a>';});
     assert.equal((await enterDraft(composer, testVideoId, chosen, 0)).status, 'login_required');
-    console.log('PASS: draft workflow, isolated Chrome profile and composer, cancel/confirm, and verified publication history');
+    console.log('PASS: draft workflow, isolated Chrome profile and composer, automatic publication, and verified publication history');
   } finally {
     await browser.close();
   }
