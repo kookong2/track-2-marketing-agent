@@ -298,22 +298,35 @@ class PreviewHandler(SimpleHTTPRequestHandler):
 
     def recommend(self, request):
         seen = request.get("seen")
-        if set(request) != {"seen"} or not isinstance(seen, list) or not all(
+        limit = request.get("limit", 1)
+        if (set(request) - {"seen", "limit"} or type(limit) is not int
+                or not 1 <= limit <= 3 or not isinstance(seen, list) or not all(
             isinstance(video_id, str) and VIDEO_ID.fullmatch(video_id) for video_id in seen
-        ):
+        )):
             self.send_json(400, {"error": "올바른 추천 영상 이력이 필요합니다."})
             return
+        videos = []
+        warning = ""
         try:
-            result = self.server.find_recommendation(seen)
+            for _ in range(limit):
+                video = self.server.find_recommendation(seen)
+                if video is None:
+                    break
+                video_id = video["video_id"]
+                videos.append(video)
+                seen.append(video_id)
+                self.server.discovered[video_id] = video
         except (DemoError, YouTubeError) as error:
-            self.send_json(503, {"error": str(error)})
-            return
+            warning = str(error)
         except sqlite3.Error:
-            self.send_json(503, {"error": "추천 이력을 읽거나 저장하지 못했습니다. 잠시 뒤 다시 시도해 주세요."})
+            warning = "추천 이력을 읽거나 저장하지 못했습니다. 잠시 뒤 다시 시도해 주세요."
+        if warning and not videos:
+            self.send_json(503, {"error": warning})
             return
-        if result:
-            self.server.discovered[result["video_id"]] = result
-        self.send_json(200, {"video": result})
+        if "limit" not in request:
+            self.send_json(200, {"video": videos[0] if videos else None})
+            return
+        self.send_json(200, {"videos": videos, **({"warning": warning} if warning else {})})
 
     def create_drafts(self, request):
         video_id = request.get("video_id")

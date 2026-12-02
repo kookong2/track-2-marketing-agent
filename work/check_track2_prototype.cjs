@@ -52,15 +52,20 @@ const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-
     const initialVideoId = 'start000001';
     const availableVideos = [
       {video_id:initialVideoId, title:'앱 첫 실행에서 추천한 연애 영상', needs_transcript:false},
+      {video_id:'start000002', title:'처음에 추천한 두 번째 연애 영상'},
+      {video_id:'start000003', title:'처음에 추천한 세 번째 연애 영상'},
       {video_id:'newvid00001', title:'요즘 커플 궁합 이야기'},
+      {video_id:'newvid00003', title:'다시 추천한 두 번째 연애 영상'},
+      {video_id:'newvid00004', title:'다시 추천한 세 번째 연애 영상'},
       {video_id:'newvid00002', title:'최근 연애 고민 상담'},
     ];
     await page.route('**/api/recommend', route => {
       const payload = route.request().postDataJSON();
       searches.push(payload);
-      const video = availableVideos.find(item => !payload.seen.includes(item.video_id));
-      return route.fulfill({json:{video:video ? {channel:'관계 이야기',published:'2026.11.28',
-        caption_language:'',excerpt_start:0,needs_transcript:true,...video} : null}});
+      const videos = availableVideos.filter(item => !payload.seen.includes(item.video_id))
+        .map(video => ({channel:'관계 이야기',published:'2026.11.28',
+          caption_language:'',excerpt_start:0,needs_transcript:true,...video}));
+      return route.fulfill({json:payload.limit ? {videos:videos.slice(0, payload.limit)} : {video:videos[0]}});
     });
     const drafts = [
       '7년을 함께했는데 결혼을 바라보는 마음은 다를 수 있다는 얘기가 남네요. 붉은실 운명원에서는 이런 관계의 궁합을 어떻게 풀어볼까요?',
@@ -98,7 +103,9 @@ const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-
     assert.equal(response.status(), 200, 'prototype page must be served');
     const firstVideo = page.getByRole('radio', { name: /앱 첫 실행에서 추천한 연애 영상/ });
     await firstVideo.waitFor({timeout:5000});
-    assert.deepEqual(searches, [{seen:[]}], 'opening the app automatically requests a live recommendation');
+    const videoList = page.getByRole('radiogroup', {name:'댓글을 달 영상'});
+    assert.equal(await videoList.getByRole('radio').count(), 3);
+    assert.deepEqual(searches, [{seen:[],limit:3}], 'opening the app requests a batch of unseen recommendations');
     const desktopMessage = data => page.evaluate(message => {
       window.chrome.webview.dispatchEvent(new MessageEvent('message', {data:message}));
     }, data);
@@ -113,17 +120,15 @@ const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-
     assert.equal(await updateButton.isEnabled(), true);
     await desktopMessage({type:'update-status',busy:false,message:''});
 
-    assert.equal(await page.locator('.workspace > section:visible').count(), 3);
-    const [first, review, post] = await Promise.all([1, 2, 3].map(index => page.locator(`#screen-${index}`).boundingBox()));
-    assert.equal(post.x, first.x);
-    assert.ok(post.y >= first.y + first.height);
-    assert.ok(review.x > first.x);
+    assert.equal(await page.locator('.workspace > section:visible').count(), 1, 'recommendations fill the workspace before review');
+    const [workspace, chooser] = await Promise.all(['.workspace', '#screen-1'].map(selector => page.locator(selector).boundingBox()));
+    assert.equal(chooser.width, workspace.width);
+    const cards = await Promise.all((await videoList.locator('.video-choice').all()).map(card => card.boundingBox()));
+    assert.equal(new Set(cards.map(card => card.y)).size, 1, 'desktop recommendations appear side by side');
     const button = text => page.getByRole('button', { name: text, exact: true });
     const tone = page.getByRole('combobox', { name:'말투', exact:true });
-    assert.equal(await tone.inputValue({timeout:2000}), 'plain');
-    assert.deepEqual(await tone.locator('option').allTextContents(), ['담백한 해요체', '편한 댓글체']);
 
-    assert.equal(await button('댓글 달기').isEnabled(), false);
+    assert.equal(await button('댓글 달기').isVisible(), false);
     assert.equal(await page.getByRole('table').isVisible(), false, 'empty history only shows the empty message');
     assert.equal(await page.locator('.phases').isVisible(), false, 'posting steps take space only while posting');
     await page.setViewportSize({ width: 1320, height: 900 });
@@ -131,18 +136,32 @@ const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-
       bottomGap: innerHeight - document.querySelector('main').getBoundingClientRect().bottom,
       historyGap: document.querySelector('.history-panel').getBoundingClientRect().top -
         document.querySelector('.workspace').getBoundingClientRect().bottom,
-      thumbnailHeight: document.querySelector('#video-thumb').getBoundingClientRect().height,
     }));
     assert.ok(tallLayout.bottomGap >= 0 && tallLayout.bottomGap <= 16, 'outer panel reaches the bottom gutter');
     assert.ok(tallLayout.historyGap >= 8 && tallLayout.historyGap <= 24, 'history stays close to the workspace');
     await page.setViewportSize({ width: 1320, height: 700 });
-    const shortThumb = await page.locator('#video-thumb').boundingBox();
-    assert.ok(tallLayout.thumbnailHeight > shortThumb.height, 'taller windows show a larger recommendation preview before selection');
-    assert.equal(requests.length, 0, 'generation starts when the video is selected');
-    await page.locator('#video-thumb').click();
+    const firstThumb = page.locator('#recommended-video .thumb').first();
+    const shortThumb = await firstThumb.boundingBox();
+    await page.setViewportSize({ width: 375, height: 800 });
+    const narrowCards = await Promise.all((await videoList.locator('.video-choice').all()).map(card => card.boundingBox()));
+    assert.equal(new Set(narrowCards.map(card => card.x)).size, 1, 'narrow windows stack the video cards');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.setViewportSize({ width: 1320, height: 700 });
+    await page.getByRole('radio', {name:/처음에 추천한 두 번째/}).check();
+    await firstThumb.click();
     assert.equal(await firstVideo.isChecked(), true, 'clicking the thumbnail selects its video');
+    assert.equal(requests.length, 0, 'choosing a different video does not start generation');
+    assert.equal(await page.locator('#screen-2').isVisible(), false, 'the chooser keeps its size until entering review');
+    await button('초안 검토로').click();
     await page.getByText('초안 준비됨').waitFor();
-    assert.ok((await page.locator('.workspace').boundingBox()).height < 550, 'desktop review and posting keep their compact sizing');
+    assert.equal(await page.locator('.workspace > section:visible').count(), 3);
+    const [first, review, post] = await Promise.all([1, 2, 3].map(index => page.locator(`#screen-${index}`).boundingBox()));
+    assert.equal(post.x, first.x);
+    assert.ok(post.y >= first.y + first.height);
+    assert.ok(review.x > first.x);
+    assert.equal(await tone.inputValue({timeout:2000}), 'plain');
+    assert.deepEqual(await tone.locator('option').allTextContents(), ['담백한 해요체', '편한 댓글체']);
+    assert.ok((await firstThumb.boundingBox()).height < shortThumb.height, 'short desktop windows compact the list after entering review');
     assert.equal(await page.locator('#watch-original').getAttribute('href'), `https://www.youtube.com/watch?v=${initialVideoId}&t=63s`);
     assert.equal(await page.locator('#evidence').textContent(), '계속 기다려야 할까요?');
     assert.equal(await page.locator('#evidence-original').isVisible(), false);
@@ -216,12 +235,16 @@ const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-
     await button('새 영상 추천').click();
     const replacement = page.getByRole('radio', {name:/요즘 커플 궁합 이야기/});
     await replacement.waitFor();
+    assert.equal(await videoList.getByRole('radio').count(), 3);
+    assert.equal(await firstVideo.count(), 0);
+    assert.equal(await page.locator('#screen-2').isVisible(), false, 'new recommendations return to the full-width chooser');
     assert.equal(await replacement.isChecked(), false);
     assert.equal(requests.length, 2, 'changing the recommendation does not request generation');
     assert.equal(await page.locator('#review-media iframe').count(), 0);
     assert.equal(await page.locator('#draft-panel').isVisible(), false);
-    assert.equal(await button('댓글 달기').isEnabled(), false);
+    assert.equal(await button('댓글 달기').isVisible(), false);
     await replacement.check();
+    await button('초안 검토로').click();
     await page.getByText('초안 준비됨').waitFor();
     assert.deepEqual(requests.at(-1), {video_id:'newvid00001',refresh:false,tone:'plain'});
     assert.equal(await page.getByLabel('유튜브 자막', {exact:true}).isVisible(), false);
@@ -259,7 +282,7 @@ const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-
     await page.reload();
     await page.getByRole('radio', {name:/최근 연애 고민 상담/}).waitFor();
     await receipt.waitFor();
-    assert.equal(await tone.inputValue(), 'casual');
+    assert.equal(await page.locator('#draft-tone').inputValue(), 'casual');
     assert.ok(searches.at(-1).seen.includes('newvid00001'), 'seen videos survive refresh');
     await button('새 영상 추천').click();
     await page.getByText(/조건에 맞는 새 영상을 찾지 못했습니다/).waitFor();
@@ -276,6 +299,9 @@ const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-
     await button('불러오기').click();
     await page.getByRole('radio',{name:/링크로 불러온 커플 상담/}).waitFor();
     assert.equal(await page.getByRole('radio',{name:/링크로 불러온 커플 상담/}).isChecked(), true);
+    assert.equal(await page.getByRole('radio',{name:/최근 연애 고민 상담/}).isVisible(), true);
+    assert.equal(requests.length, 5, 'importing selects the video without generating a draft');
+    await button('초안 검토로').click();
     await page.getByText('댓글에 넣을 재생 시간을 확인하지 못했습니다.').waitFor();
     assert.deepEqual(requests.at(-1), {video_id:'direct00001',refresh:false,tone:'casual'});
     assert.equal(await page.getByLabel('유튜브 자막',{exact:true}).isVisible(), true);
@@ -302,6 +328,7 @@ const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-
     availableVideos.push({video_id:'retry000001', title:'다시 검색해서 찾은 연애 영상'});
     await button('새 영상 추천').click();
     await page.getByRole('radio', {name:/다시 검색해서 찾은 연애 영상/}).check();
+    await button('초안 검토로').click();
     await page.getByText(/Gemini API 키를 설정/).waitFor();
     assert.equal(await button('초안 생성 다시 시도').isVisible(), true);
     assert.equal(await button('댓글 달기').isEnabled(), false);

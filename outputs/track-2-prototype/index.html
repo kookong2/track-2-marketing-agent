@@ -32,10 +32,13 @@
   .thumb { display:block; width:100%; aspect-ratio:16/9; border:1px solid var(--line); border-radius:4px; object-fit:cover; background:#e4e9f0; }
   iframe.thumb { height:auto; min-height:200px; }
   .video-name { display:block; font-size:15px; }
-  .video-choice { display:grid; grid-template-columns:clamp(4.75rem,28%,7.5rem) minmax(0,1fr); align-items:center; gap:10px; padding:8px; cursor:pointer; }
+  .video-grid { display:grid; gap:6px; }
+  .video-choice { display:grid; grid-template-columns:clamp(5rem,34%,8.5rem) minmax(0,1fr); align-items:center; gap:9px; padding:7px; cursor:pointer; }
   .video-choice:hover, .video-choice:has(input:checked) { border-color:var(--accent); background:var(--selected); }
+  .video-choice:has(input:focus-visible) { outline:3px solid #4b7ab3; outline-offset:2px; }
   .video-choice-info { display:flex; align-items:flex-start; gap:8px; }
   .video-choice-info input { flex:none; margin:5px 0 0; }
+  #review-video { width:100%; margin-top:8px; }
   .sub { font-size:14px; color:var(--muted); }
   .empty { padding:10px 12px; border:1px solid var(--line); border-radius:7px; background:var(--soft); color:var(--muted); }
   .empty .text-button { margin-top:4px; }
@@ -100,20 +103,37 @@
   tr > :last-child { min-width:106px; }
   thead { border-bottom:1px solid var(--line); }
   .workspace { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; gap:var(--section-gap); word-break:keep-all; overflow-wrap:anywhere; }
+  .workspace:has(#selected-card[hidden]) :is(#screen-2, #screen-3) { display:none; }
   .screen h2 { display:flex; align-items:center; gap:8px; font-size:20px; }
   .screen h2 small { color:var(--accent); font-size:14px; }
   #post { width:100%; margin-top:8px; }
   @container dashboard (min-width:44rem) {
     .workspace { grid-template-areas:"video review" "post review"; grid-template-columns:minmax(15rem,3fr) minmax(0,7fr); column-gap:clamp(12px,1.3cqi,24px); grid-template-rows:auto 1fr; }
+    .workspace:has(#selected-card[hidden]) { grid-template:"video" auto / minmax(0,1fr); }
     #screen-1 { grid-area:video; }
     #screen-2 { grid-area:review; }
     #screen-3 { grid-area:post; }
+    @media (max-height:51.99rem) {
+      .workspace:has(#selected-card:not([hidden])) .video-choice { grid-template-columns:clamp(4rem,23%,6rem) minmax(0,1fr); }
+    }
     @media (min-height:52rem) {
-      .workspace:has(#selected-card[hidden]) .video-choice { grid-template-columns:minmax(0,1fr); }
-      .workspace:has(#selected-card[hidden]) #video-thumb { width:min(100%, 34dvh, 22rem); }
+      .video-choice { grid-template-columns:clamp(6rem,40%,10rem) minmax(0,1fr); }
       .history-panel:has(.table-wrap[hidden]) { display:grid; grid-template-rows:auto minmax(min-content,1fr); background:var(--soft); }
       #history-empty { align-self:center; justify-self:center; }
     }
+    .workspace:has(#selected-card[hidden]) .video-grid {
+      grid-template-columns:repeat(auto-fit,minmax(10rem,1fr)); gap:clamp(10px,1.25cqi,20px);
+    }
+    .workspace:has(#selected-card[hidden]) .video-choice {
+      grid-template-columns:minmax(0,1fr); grid-template-rows:auto 1fr; gap:10px; align-items:start; padding:10px;
+    }
+    .workspace:has(#selected-card[hidden]) .video-choice .thumb { max-height:clamp(9rem,34dvh,21rem); }
+    .workspace:has(#selected-card[hidden]) .video-actions {
+      display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:12px; margin-top:12px;
+    }
+    .workspace:has(#selected-card[hidden]) .video-import { margin-top:10px; }
+    .workspace:has(#selected-card[hidden]) #video-import-form { max-width:44rem; }
+    .workspace:has(#selected-card[hidden]) #review-video { margin-top:0; }
     @container review (min-width:40rem) {
       .review-grid:has(#selected-card:not([hidden])) { grid-template-columns:minmax(0,6fr) minmax(0,7fr); }
       .selected-card { grid-template-columns:minmax(0,1fr); }
@@ -149,15 +169,17 @@
       </div>
       <div class="work-body">
       <p id="video-status" class="sub" role="status">추천 영상을 불러오는 중…</p>
-      <div id="recommended-video" class="video-grid" role="radiogroup" aria-label="댓글을 달 영상" hidden>
+      <div id="recommended-video" class="video-grid" role="radiogroup" aria-label="댓글을 달 영상" hidden></div>
+      <template id="video-choice-template">
         <label class="video-card video-choice">
-          <img id="video-thumb" class="thumb" src="wireframe-thumbnail.png" alt="">
+          <img class="thumb" alt="">
           <span class="video-choice-info">
-            <input id="select-video" type="radio" name="video">
-            <span><strong class="video-name" id="video-title"></strong><span id="video-meta" class="sub"></span></span>
+            <input type="radio" name="video">
+            <span><strong class="video-name"></strong><span class="sub"></span></span>
           </span>
         </label>
-      </div>
+      </template>
+      <div class="video-actions">
       <details id="video-import-details" class="video-import">
         <summary>유튜브 링크로 불러오기</summary>
         <form id="video-import-form">
@@ -167,12 +189,14 @@
           <p id="video-import-status" class="sub" role="status"></p>
         </form>
       </details>
+      <button id="review-video" class="primary" disabled>초안 검토로</button>
+      </div>
       </div>
     </section>
 
     <section id="screen-2" class="screen" aria-labelledby="stage-2-title">
       <div class="row">
-        <h2 id="stage-2-title"><small>02</small>초안 검토</h2>
+        <h2 id="stage-2-title" tabindex="-1"><small>02</small>초안 검토</h2>
         <div class="tone-setting">
           <label for="draft-tone" class="field">말투</label>
           <select id="draft-tone">
@@ -191,7 +215,7 @@
         </div>
         <div>
           <div id="draft-state" class="empty">
-            <p id="draft-empty" role="status">추천 영상을 선택하면 초안을 생성합니다.</p>
+            <p id="draft-empty" role="status">영상을 선택하고 ‘초안 검토로’를 누르세요.</p>
             <button id="draft-retry" class="text-button" hidden>초안 생성 다시 시도</button>
           </div>
           <div id="draft-panel" class="panel" hidden>
@@ -271,7 +295,9 @@
   const seenVideos = new Set();
   const seenKey = 'track2-seen-videos';
   const draftTone = $('draft-tone');
-  let video, lastTranscript, draftStart;
+  const videoList = $('recommended-video');
+  const selectedVideoId = () => videoList.querySelector('input:checked')?.value;
+  let recommendations = [], importedVideo, video, lastTranscript, draftStart;
   let drafts = [], draftChoice = 0, recommending = false, generating = false, posting = false, testingInput = false;
   let loginPending = false, publishedCount = 0;
   let updatePending = false;
@@ -304,11 +330,11 @@
     } catch {}
   }
 
-  for (const id of ['video-thumb', 'review-thumb']) {
-    const thumb = $(id);
-    thumb.addEventListener('error', () => {
+  function setThumbnail(thumb, videoId) {
+    thumb.onerror = () => {
       if (!thumb.src.endsWith('/wireframe-thumbnail.png')) thumb.src = 'wireframe-thumbnail.png';
-    });
+    };
+    thumb.src = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
   }
 
   function updateControls() {
@@ -316,7 +342,10 @@
     const busy = recommending || generating || posting || testingInput;
     draftTone.disabled = busy;
     $('check-update').disabled = updatePending || busy;
-    $('recommend-video').disabled = $('import-video').disabled = $('select-video').disabled = busy;
+    $('recommend-video').disabled = $('import-video').disabled = busy;
+    videoList.querySelectorAll('input').forEach(input => { input.disabled = busy; });
+    const selectedId = selectedVideoId();
+    $('review-video').disabled = busy || !selectedId || selectedId === video?.video_id;
     const publicationBlocked = blockedPublications.has(video?.video_id) || publishedCount >= 10;
     $('post').disabled = !drafts.length || busy || posted || publicationBlocked;
     $('choose-other-account').disabled = $('post').disabled;
@@ -326,27 +355,41 @@
     $('generate-from-caption').disabled = $('draft-retry').disabled = busy;
   }
 
-  function showRecommendation(recommended, label = '추천 영상') {
-    video = recommended;
-    seenVideos.add(video.video_id);
+  function rememberVideos(items) {
+    for (const item of items) seenVideos.add(item.video_id);
     try { localStorage.setItem(seenKey, JSON.stringify([...seenVideos])); } catch {}
+  }
+
+  function renderVideoList(selectedId) {
+    const items = importedVideo && !recommendations.some(item => item.video_id === importedVideo.video_id)
+      ? [importedVideo, ...recommendations] : recommendations;
+    videoList.replaceChildren();
+    for (const item of items) {
+      const card = $('video-choice-template').content.firstElementChild.cloneNode(true);
+      const input = card.querySelector('input');
+      input.value = item.video_id;
+      card.querySelector('.video-name').textContent = item.title;
+      card.querySelector('.sub').textContent = `${item.channel} · ${item.published}`;
+      setThumbnail(card.querySelector('img'), item.video_id);
+      videoList.append(card);
+      input.checked = item.video_id === selectedId;
+    }
+    videoList.hidden = !items.length;
+  }
+
+  function resetReview() {
+    video = undefined;
     drafts = [];
     resetChromeInput();
-    $('select-video').checked = false;
-    text('video-title', video.title);
-    text('video-meta', `${video.channel} · ${video.published}`);
-    $('video-thumb').src = $('review-thumb').src = `https://i.ytimg.com/vi/${video.video_id}/hqdefault.jpg`;
     $('review-media').querySelector('iframe')?.remove();
-    $('review-thumb').hidden = $('recommended-video').hidden = false;
+    $('review-thumb').hidden = false;
     $('selected-card').hidden = $('post-preview').hidden = $('draft-panel').hidden = true;
     $('view-comment').hidden = $('comment-receipt').hidden = $('draft-retry').hidden = $('caption-form').hidden = true;
     $('caption-text').value = '';
     lastTranscript = undefined;
     draftStart = undefined;
     $('draft-state').hidden = false;
-    text('draft-empty', '추천 영상을 선택하면 초안을 생성합니다.');
-    $('video-status').classList.add('visually-hidden');
-    text('video-status', `${label}: ${video.title}`);
+    text('draft-empty', '영상을 선택하고 ‘초안 검토로’를 누르세요.');
     setPhase(-1, '영상 선택 대기');
     updateControls();
   }
@@ -362,12 +405,25 @@
       const response = await fetch('/api/recommend', {
         method:'POST',
         headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({seen:[...seenVideos]}),
+        body:JSON.stringify({seen:[...seenVideos],limit:3}),
       });
       const result = await response.json();
-      if (!response.ok) text('video-status', result.error);
-      else if (result.video && !seenVideos.has(result.video.video_id)) showRecommendation(result.video);
-      else text('video-status', '검색 결과에서 조건에 맞는 새 영상을 찾지 못했습니다.');
+      if (!response.ok) {
+        text('video-status', result.error);
+        return;
+      }
+      const fresh = result.videos.filter(item => !seenVideos.has(item.video_id));
+      if (!fresh.length) {
+        text('video-status', '검색 결과에서 조건에 맞는 새 영상을 찾지 못했습니다.');
+        return;
+      }
+      const keepSelection = importedVideo && importedVideo.video_id === selectedVideoId();
+      recommendations = fresh;
+      rememberVideos(fresh);
+      renderVideoList(keepSelection ? importedVideo?.video_id : undefined);
+      if (!keepSelection) resetReview();
+      if (!result.warning) $('video-status').classList.add('visually-hidden');
+      text('video-status', result.warning || `새 추천 영상 ${fresh.length}편을 불러왔습니다.`);
     } catch {
       text('video-status', '영상 검색 서버에 연결할 수 없습니다.');
     } finally {
@@ -399,11 +455,14 @@
       updateControls();
     }
     if (imported) {
-      showRecommendation(imported, '불러온 영상');
+      importedVideo = imported;
+      rememberVideos([imported]);
+      if (video?.video_id !== imported.video_id) resetReview();
+      renderVideoList(imported.video_id);
       text('video-import-status', '');
       $('video-import-details').open = false;
-      $('select-video').checked = true;
-      selectVideo();
+      updateControls();
+      (videoList.querySelector('input:checked') || $('review-video')).focus();
     }
   }
 
@@ -528,19 +587,26 @@
   }
 
   function selectVideo() {
+    const id = selectedVideoId();
+    video = recommendations.find(item => item.video_id === id) ?? importedVideo;
+    if (!video) return;
+    setThumbnail($('review-thumb'), video.video_id);
     $('selected-card').hidden = false;
     $('play-video').hidden = video.embeddable === false;
     $('watch-original').href = watchUrl(video.excerpt_start);
+    $('stage-2-title').focus();
     if (postedDrafts.has(video.video_id)) {
       text('draft-empty', '이 영상은 이미 모의 게시했습니다.');
       renderPosting();
+      updateControls();
     } else {
       prepareDraft(false);
     }
   }
   $('recommend-video').addEventListener('click', findRecommendation);
   $('video-import-form').addEventListener('submit', importVideo);
-  $('select-video').addEventListener('change', selectVideo);
+  videoList.addEventListener('change', resetReview);
+  $('review-video').addEventListener('click', selectVideo);
   $('play-video').addEventListener('click', () => playVideo(video.excerpt_start));
   $('regenerate').addEventListener('click', () => prepareDraft(true));
   $('draft-retry').addEventListener('click', () => prepareDraft(true, lastTranscript, draftStart));

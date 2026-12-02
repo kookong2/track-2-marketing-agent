@@ -113,6 +113,29 @@ class DesktopLifecycleTests(unittest.TestCase):
                         server.shutdown()
                         thread.join()
 
+    def test_recommendation_list_returns_three_unseen_videos_and_tracks_each_one(self):
+        videos = [{"video_id": f"newvid0000{i}"} for i in range(1, 5)]
+
+        def recommend(seen):
+            return next((video for video in videos if video["video_id"] not in seen), None)
+
+        with TemporaryDirectory() as data, PreviewServer(0, recommendation_history=Path(data) / "history.sqlite3") as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            origin = f"http://127.0.0.1:{server.server_port}"
+            request = Request(f"{origin}/api/recommend", data=b'{"seen":[],"limit":3}', headers={
+                "Origin": origin, "Content-Type": "application/json",
+            })
+            try:
+                with patch.object(server.discovery, "recommend", side_effect=recommend):
+                    for expected in (videos[:3], videos[3:], []):
+                        with urlopen(request, timeout=5) as response:
+                            self.assertEqual(json.load(response), {"videos": expected})
+                self.assertEqual(set(server.discovered), {video["video_id"] for video in videos})
+            finally:
+                server.shutdown()
+                thread.join()
+
     def test_local_server_exits_when_desktop_closes_its_input_pipe(self):
         script = Path(__file__).with_name("preview_server.py")
         with subprocess.Popen(
