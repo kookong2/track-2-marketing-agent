@@ -107,15 +107,18 @@ async function publishDraft(page, videoId, draft, account) {
       return rejectPublication('댓글 입력 내용이 바뀌었습니다. 초안을 다시 입력해 주세요.');
     }
     sent = true;
-    await submit.click({ timeout: 4000 });
-    const comment = await page.waitForFunction(matchingCommentLinks, { ...match, previous }, { timeout: 12000 });
-    return { status: 'published', url: await comment.jsonValue() };
-  } catch {
-    if (sent) {
-      return { status: 'unknown', error: '실제 게시를 확인하지 못했습니다. 유튜브에서 댓글이 보이는지 확인해 주세요.' };
+    // A click can time out after reaching YouTube. Keep checking for its receipt.
+    await submit.click({ timeout: 4000 }).catch(() => {});
+    const deadline = Date.now() + 24000;
+    while (!page.isClosed() && isVideo(page, videoId) && Date.now() < deadline) {
+      const url = await page.evaluate(matchingCommentLinks, { ...match, previous }).catch(() => null);
+      if (url) return { status: 'published', url };
+      await wait(300);
     }
-    return rejectPublication('게시 전에 댓글 창을 확인하지 못했습니다.');
+  } catch {
+    if (!sent) return rejectPublication('게시 전에 댓글 창을 확인하지 못했습니다.');
   }
+  return { status: 'unknown', error: '실제 게시를 확인하지 못했습니다. 유튜브에서 댓글이 보이는지 확인해 주세요.' };
 }
 
 async function enterDraft(page, videoId, draft, typingDelay = 32, profileLabel = '유튜브1') {

@@ -328,9 +328,10 @@ const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-
             document.body.dataset.published='true';
             const draft=document.querySelector('#contenteditable-root').textContent;
             const thread=document.createElement('ytd-comment-thread-renderer');
-            thread.innerHTML='<ytd-comment-view-model><a id=&quot;author-thumbnail&quot;><img src=&quot;https://yt3.ggpht.com/rendered-comment-avatar=s48&quot;></a><a href=&quot;/watch?v=_Y2_l5AIMTE&amp;lc=fixture-comment&quot;>방금</a><span id=&quot;content-text&quot;></span></ytd-comment-view-model>';
+            thread.innerHTML='<ytd-comment-view-model><a id=&quot;author-thumbnail&quot;><img src=&quot;https://yt3.ggpht.com/rendered-comment-avatar=s48&quot;></a><a data-receipt>방금</a><span id=&quot;content-text&quot;></span></ytd-comment-view-model>';
             thread.querySelector('#content-text').textContent=draft;
             document.querySelector('ytd-comments').append(thread);
+            setTimeout(() => { thread.querySelector('[data-receipt]').href='/watch?v=_Y2_l5AIMTE&amp;lc=fixture-comment'; }, 13000);
           ">게시</button>
         </ytd-comments-header-renderer></ytd-comments>`,
     }));
