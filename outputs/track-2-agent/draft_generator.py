@@ -71,21 +71,27 @@ VIDEO_PROMPT = """연애 영상에 맞는 한국어 댓글 초안을 작성한�
 1. 영상 속 연애 고민을 한 줄로 정리한다.
 2. 고민을 뒷받침하는 실제 발언 한두 문장을 들리는 대로 원문 언어로 받아쓴다.
 quote에는 짧은 발언을, start_seconds에는 해당 발언이 시작하는 전체 영상 기준 초를 정수로 반환한다.
+start_seconds는 0 이상, 입력의 duration_seconds 미만이어야 한다.
 제목이나 화면만 보고 발언을 추정하지 않는다. 발언이나 시점을 확인할 수 없으면 needs_review를 반환한다.
 """ + DRAFT_RULES + CANDIDATE_RULES
 
-VIDEO_SCHEMA = {
-    **CANDIDATE_SCHEMA,
-    "properties": {
-        **CANDIDATE_SCHEMA["properties"],
-        "evidence": {
-            "type": ["object", "null"],
-            "properties": {"start_seconds": {"type": "integer", "minimum": 0}, "quote": {"type": "string"}},
-            "required": ["start_seconds", "quote"],
-            "additionalProperties": False,
+
+def video_schema(duration):
+    return {
+        **CANDIDATE_SCHEMA,
+        "properties": {
+            **CANDIDATE_SCHEMA["properties"],
+            "evidence": {
+                "type": ["object", "null"],
+                "properties": {
+                    "start_seconds": {"type": "integer", "minimum": 0, "maximum": duration - 1},
+                    "quote": {"type": "string"},
+                },
+                "required": ["start_seconds", "quote"],
+                "additionalProperties": False,
+            },
         },
-    },
-}
+    }
 
 PROHIBITED = re.compile(r"[#＃]|https?\s*[:：]|www\.|(?:[a-z0-9-]+\.)+[a-z]{2,63}\b", re.IGNORECASE | re.ASCII)
 LEADING_TIMESTAMP = re.compile(r"^(?:\d+:[0-5]\d(?::[0-5]\d)?(?: |$))+")
@@ -118,12 +124,16 @@ def prepare_material(data):
             raise ValueError("자막의 start_seconds는 0 이상의 정수여야 합니다.")
         clean_captions.append({"id": caption_id, "text": caption["text"].strip(), "start_seconds": seconds})
 
-    return {
+    material = {
         "title": data["title"].strip(),
         "description": description.strip(),
         "captions": clean_captions,
         "comments": [comment.strip() for comment in comments if comment.strip()][:5],
     }
+    duration = data.get("duration_seconds")
+    if type(duration) is int and duration > 0:
+        material["duration_seconds"] = duration
+    return material
 
 
 def normalized(text):
@@ -165,12 +175,16 @@ def validate_result(result, material, *, video_evidence=False, include_timestamp
             return blocked("모델이 반환한 근거가 원문과 일치하지 않습니다.", issue=issue)
         evidence = {"id": evidence_id, "source": source[0], "quote": quote, "start_seconds": source[2]}
 
+    seconds = evidence["start_seconds"]
+    duration = material.get("duration_seconds")
+    if seconds is not None and duration is not None and seconds >= duration:
+        return blocked("근거 시간이 영상 길이를 벗어났습니다. 자막에서 실제 시간을 확인해 주세요.", issue=issue)
+
     draft = normalized(result["draft"])
     if include_timestamp:
         draft = LEADING_TIMESTAMP.sub("", draft)
         if "[" in draft or "]" in draft:
             return blocked("초안에 남은 대괄호를 확인해 주세요.", issue=issue)
-        seconds = evidence["start_seconds"]
         if seconds is not None:
             hours, remainder = divmod(seconds, 3600)
             minutes, seconds = divmod(remainder, 60)
@@ -197,14 +211,18 @@ def generate_draft(material, generate=generate_gemini):
 
 def generate_drafts(material, generate=generate_gemini, *, video_evidence=False):
     prepared = prepare_material(material)
-    if video_evidence:
+    duration = prepared.get("duration_seconds")
+    if video_evidence and duration is not None:
         video_url = f"https://www.youtube.com/watch?v={material['video_id']}"
-        response = generate(VIDEO_PROMPT, {"title": prepared["title"]}, VIDEO_SCHEMA, video_url=video_url)
-    elif prepared["captions"]:
+        response = generate(VIDEO_PROMPT, {"title": prepared["title"], "duration_seconds": duration},
+                            video_schema(duration), video_url=video_url)
+    elif not video_evidence and prepared["captions"]:
         response = generate(CANDIDATE_PROMPT, prepared, CANDIDATE_SCHEMA)
     else:
+        reason = ("영상 길이를 확인하지 못했습니다. 자막을 직접 입력해 주세요."
+                  if video_evidence else "확인된 자막이 있어야 초안을 생성할 수 있습니다.")
         return {"status": "needs_review", "issue": "", "evidence": None, "drafts": [],
-                "reason": "확인된 자막이 있어야 초안을 생성할 수 있습니다."}
+                "reason": reason}
     if not isinstance(response, dict):
         response = {}
     candidates = response.get("drafts")

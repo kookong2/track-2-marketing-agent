@@ -29,6 +29,7 @@ MUSIC_TITLE = re.compile(
 MUSIC_CREDIT = re.compile(r"^\s*Provided to YouTube by\b", re.IGNORECASE | re.MULTILINE)
 HASHTAG = re.compile(r"#[\w-]+")
 CUE = re.compile(r"^((?:\d{1,2}:)?\d{1,3}:[0-5]\d)(?:\s+(.*))?$")
+VIDEO_DURATION = re.compile(r"P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?")
 KST = timezone(timedelta(hours=9))
 MAX_TRANSCRIPT = 18000
 VIDEOS = {}
@@ -86,7 +87,7 @@ def fetch_video_details(ids, key):
     return youtube_json("videos", {
         "part": "snippet,contentDetails,status", "id": ",".join(ids),
         "fields": ("items(id,snippet(title,description,categoryId,channelTitle,publishedAt,liveBroadcastContent),"
-                   "contentDetails(caption,regionRestriction),status(privacyStatus,embeddable))"),
+                   "contentDetails(caption,duration,regionRestriction),status(privacyStatus,embeddable))"),
     }, key).get("items", [])
 
 
@@ -95,12 +96,21 @@ def available_in_korea(details):
     return "KR" not in region.get("blocked", []) and ("allowed" not in region or "KR" in region["allowed"])
 
 
+def duration_in_seconds(duration):
+    match = VIDEO_DURATION.fullmatch(duration) if isinstance(duration, str) else None
+    if not match:
+        return None
+    days, hours, minutes, seconds = (int(part or 0) for part in match.groups())
+    return ((days * 24 + hours) * 60 + minutes) * 60 + seconds or None
+
+
 def video_card(item, published):
     snippet = item["snippet"]
     return {
         "video_id": item["id"], "title": snippet["title"], "channel": snippet.get("channelTitle", ""),
         "published": published.astimezone(KST).strftime("%Y.%m.%d"),
         "caption_language": "", "excerpt_start": 0, "needs_transcript": True,
+        "duration_seconds": duration_in_seconds(item.get("contentDetails", {}).get("duration")),
         "embeddable": item.get("status", {}).get("embeddable") is True,
     }
 

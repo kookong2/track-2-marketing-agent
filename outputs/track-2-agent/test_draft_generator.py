@@ -58,13 +58,16 @@ class DraftGeneratorTests(unittest.TestCase):
 
         item = {"id": "iozLvLnuS0w", "snippet": {
             "title": "직접 불러온 영상", "channelTitle": "원본 채널", "publishedAt": "2025-01-01T00:00:00Z",
-        }, "contentDetails": {"caption": "true"}, "status": {"privacyStatus": "public", "embeddable": False}}
+        }, "contentDetails": {"caption": "true", "duration": "PT39M42S"},
+                "status": {"privacyStatus": "public", "embeddable": False}}
         with patch.dict(os.environ, {"YOUTUBE_API_KEY": "test-key"}), \
                 patch("youtube_discovery.youtube_json", return_value={"items": [item]}) as send:
             result = lookup_video("iozLvLnuS0w")
             self.assertEqual(result["title"], "직접 불러온 영상")
             self.assertTrue(result["needs_transcript"])
             self.assertFalse(result["embeddable"])
+            self.assertEqual(result["duration_seconds"], 2382)
+            self.assertIn("duration", send.call_args.args[1]["fields"])
             self.assertEqual(send.call_args.args[1]["id"], "iozLvLnuS0w")
             item["status"]["privacyStatus"] = "private"
             self.assertIsNone(lookup_video("iozLvLnuS0w"))
@@ -218,7 +221,8 @@ class DraftGeneratorTests(unittest.TestCase):
                     self.assertEqual(second["evidence"]["start_seconds"], 1369)
                     self.assertEqual(request(), (200, first))
                     send.assert_called_once()
-                found = {"video_id": "newvid00001", "title": "커플 궁합 상담", "needs_transcript": True}
+                found = {"video_id": "newvid00001", "title": "커플 궁합 상담", "needs_transcript": True,
+                         "duration_seconds": 2382}
                 with patch.object(server.discovery, "recommend", return_value=found) as recommend:
                     http.request("POST", "/api/recommend", '{"seen":["newvid00002"]}',
                                  {"Origin": origin, "Content-Type": "application/json"})
@@ -265,7 +269,7 @@ class DraftGeneratorTests(unittest.TestCase):
     def test_automatic_drafts_require_a_timed_video_quote(self):
         from draft_generator import generate_drafts
 
-        video = dict(MATERIAL, video_id="newvid00001", captions=[])
+        video = dict(MATERIAL, video_id="newvid00001", captions=[], duration_seconds=2382)
         for evidence in ({"quote": "대화가 어렵네요."}, {"quote": "", "start_seconds": 0},
                          {"quote": "대화가 어렵네요.", "start_seconds": -1},
                          {"quote": "대화가 어렵네요.", "start_seconds": False}):
@@ -274,6 +278,53 @@ class DraftGeneratorTests(unittest.TestCase):
                                          dict(READY, evidence=evidence, drafts=[READY["draft"]]), video_evidence=True)
                 self.assertEqual(result["status"], "needs_review")
                 self.assertEqual(result["drafts"], [])
+
+    def test_automatic_timestamp_must_be_within_the_youtube_duration(self):
+        from draft_generator import generate_drafts
+
+        video = dict(MATERIAL, video_id="mk5P0OuN4bM", captions=[], duration_seconds=2382)
+        for seconds in (2381, 2382, 3340):
+            with self.subTest(seconds=seconds):
+                def generate(prompt, media, schema, **_kwargs):
+                    self.assertEqual(media["duration_seconds"], 2382)
+                    self.assertEqual(schema["properties"]["evidence"]["properties"]["start_seconds"]["maximum"], 2381)
+                    return dict(READY, evidence={"quote": "대화가 어렵네요.", "start_seconds": seconds}, drafts=[READY["draft"]])
+
+                result = generate_drafts(video, generate, video_evidence=True)
+                if seconds == 2381:
+                    self.assertEqual(result["evidence"]["timestamp"], "39:41")
+                else:
+                    self.assertEqual(result["status"], "needs_review")
+                    self.assertIsNone(result["evidence"])
+                    self.assertEqual(result["drafts"], [])
+                    self.assertIn("영상 길이", result["reason"])
+
+    def test_automatic_analysis_waits_for_a_known_duration(self):
+        from draft_generator import generate_drafts
+
+        with patch("gemini_api.urlopen") as send:
+            result = generate_drafts(dict(MATERIAL, video_id="mk5P0OuN4bM", captions=[]), video_evidence=True)
+            send.assert_not_called()
+        self.assertEqual(result["status"], "needs_review")
+        self.assertIsNone(result["evidence"])
+
+    def test_youtube_duration_supports_short_and_day_long_videos(self):
+        from youtube_discovery import duration_in_seconds
+
+        for value, expected in (("PT17S", 17), ("PT2H15M", 8100), ("P1DT1H", 90000),
+                                ("PT0S", None), ("unknown", None), (None, None)):
+            with self.subTest(value=value):
+                self.assertEqual(duration_in_seconds(value), expected)
+
+    def test_known_duration_also_rejects_a_pasted_caption_outside_the_video(self):
+        from draft_generator import generate_drafts
+
+        material = dict(MATERIAL, duration_seconds=2382,
+                        captions=[dict(MATERIAL["captions"][0], start_seconds=3340)])
+        result = generate_drafts(material, lambda *_: dict(READY, drafts=[READY["draft"]]))
+        self.assertEqual(result["status"], "needs_review")
+        self.assertIsNone(result["evidence"])
+        self.assertEqual(result["drafts"], [])
 
     def test_chrome_input_accepts_only_the_selected_profiles_generated_draft(self):
         from preview_server import PreviewServer
