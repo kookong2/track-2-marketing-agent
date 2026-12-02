@@ -56,6 +56,15 @@ def youtube_json(resource, params, key):
         with urlopen(request, timeout=8) as response:
             return json.load(response)
     except HTTPError as error:
+        with error:
+            unavailable = {403: "commentsDisabled", 404: "videoNotFound"}.get(error.code)
+            if resource == "commentThreads" and unavailable:
+                try:
+                    reasons = json.load(error)["error"]["errors"]
+                    if any(isinstance(item, dict) and item.get("reason") == unavailable for item in reasons):
+                        return None
+                except (OSError, KeyError, TypeError, ValueError):
+                    pass
         raise YouTubeError(f"유튜브 검색에 실패했습니다(HTTP {error.code}). API 키, 서비스 설정과 할당량을 확인해 주세요.") from None
     except (URLError, TimeoutError, ValueError):
         raise YouTubeError("유튜브 검색 응답을 가져오지 못했습니다. 잠시 뒤 다시 시도해 주세요.") from None
@@ -159,6 +168,7 @@ class VideoDiscovery:
         self.expires = 0
         self.pages = dict.fromkeys(SEARCH_TERMS, "")
         self.candidates = {}
+        self.unavailable_comments = set()
 
     def recommend(self, seen):
         key = get_youtube_key()
@@ -169,20 +179,29 @@ class VideoDiscovery:
                 self.expires = monotonic() + 600
                 self.pages = dict.fromkeys(SEARCH_TERMS, "")
                 self.candidates.clear()
+                self.unavailable_comments.clear()
 
-            choice = self.first_unseen(seen, cutoff)
+            choice = self.first_unseen(seen, cutoff, key)
             for _ in range(2):
                 pending = [query for query, page in self.pages.items() if page is not None]
                 if choice or not pending:
                     break
                 for query in pending:
                     self.read_page(key, query, cutoff, now)
-                choice = self.first_unseen(seen, cutoff)
+                choice = self.first_unseen(seen, cutoff, key)
             return choice
 
-    def first_unseen(self, seen, cutoff):
-        return next((video for video, published in self.candidates.values()
-                     if video["video_id"] not in seen and published >= cutoff), None)
+    def first_unseen(self, seen, cutoff, key):
+        for video_id, (video, published) in self.candidates.items():
+            if video_id in seen or video_id in self.unavailable_comments or published < cutoff:
+                continue
+            status = youtube_json("commentThreads", {
+                "part": "id", "videoId": video_id, "maxResults": 1, "fields": "kind",
+            }, key)
+            if status is not None:
+                return video
+            self.unavailable_comments.add(video_id)
+        return None
 
     def read_page(self, key, query, cutoff, now):
         params = {

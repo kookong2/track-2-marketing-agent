@@ -91,7 +91,8 @@ class DraftGeneratorTests(unittest.TestCase):
                                    video(8, title="사주로 보는 커플 궁합", age=4),
                                    video(9, title="연애와 성범죄의 법률 기준")]}
         with patch.dict(os.environ, {"YOUTUBE_API_KEY": "test-key"}), \
-                patch("youtube_discovery.youtube_json", side_effect=[search, details, compatibility, other_details]) as request:
+                patch("youtube_discovery.youtube_json",
+                      side_effect=[search, details, compatibility, other_details, {}, {}, {}]) as request:
             discovery = VideoDiscovery()
             seen = {ids[0]}
             self.assertEqual(discovery.recommend(seen)["video_id"], ids[5])
@@ -101,9 +102,37 @@ class DraftGeneratorTests(unittest.TestCase):
             self.assertEqual(discovery.recommend(seen)["video_id"], ids[8])
             seen.add(ids[8])
             self.assertIsNone(discovery.recommend(seen))
-            self.assertEqual(request.call_count, 4)
+            self.assertEqual(request.call_count, 7)
             self.assertEqual([call.args[1]["q"] for call in request.call_args_list if call.args[0] == "search"], ["연애", "궁합"])
             self.assertEqual(request.call_args_list[0].args[1]["videoCaption"], "closedCaption")
+
+    def test_recommendation_skips_comments_disabled_and_accepts_an_empty_comment_list(self):
+        from youtube_discovery import VideoDiscovery, YouTubeError
+
+        now = datetime.now(timezone.utc)
+        disabled = {"video_id": "disabled001"}
+        enabled = {"video_id": "enabled0001"}
+        discovery = VideoDiscovery()
+        discovery.expires = float("inf")
+        discovery.candidates = {video["video_id"]: (video, now) for video in (disabled, enabled)}
+
+        def forbidden(reason):
+            body = io.BytesIO(json.dumps({"error": {"errors": [{"reason": reason}]}}).encode())
+            return HTTPError("https://www.googleapis.com/youtube/v3/commentThreads", 403, "Forbidden", {}, body)
+
+        with patch.dict(os.environ, {"YOUTUBE_API_KEY": "test-key"}), \
+                patch("youtube_discovery.urlopen", side_effect=[
+                    forbidden("quotaExceeded"), forbidden("commentsDisabled"),
+                    io.BytesIO(b'{"items": []}'), io.BytesIO(b'{"items": []}'),
+                ]) as send:
+            with self.assertRaises(YouTubeError):
+                discovery.recommend(set())
+            self.assertEqual(discovery.recommend(set()), enabled)
+            self.assertEqual(discovery.recommend(set()), enabled)
+            requested = [call.args[0].full_url for call in send.call_args_list]
+            self.assertTrue(all("/commentThreads?" in url for url in requested))
+            self.assertEqual([url.split("videoId=")[1].split("&")[0] for url in requested],
+                             ["disabled001", "disabled001", "enabled0001", "enabled0001"])
 
     def test_discovery_checks_video_context_and_excludes_music(self):
         from youtube_discovery import eligible_video
