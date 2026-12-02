@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>트랙 2 계정 선택</title>
+  <style>
+    * { box-sizing:border-box; }
+    body { margin:0; padding:clamp(16px, 5vw, 32px); color:#172334; background:#eef1f6;
+      font:16px/1.5 "Malgun Gothic", sans-serif; }
+    main { max-width:440px; margin:auto; padding:clamp(16px, 5vw, 28px); background:#fff;
+      border:1px solid #cdd5df; border-radius:8px; }
+    h1 { margin:0; font-size:22px; }
+    #status { min-height:2lh; margin:8px 0 16px; color:#455569; }
+    .accounts { display:grid; gap:8px; }
+    button { display:flex; align-items:center; justify-content:space-between; gap:4px 12px;
+      flex-wrap:wrap; min-height:48px; padding:8px 14px; text-align:left; font:inherit;
+      color:#172334; background:#f4f6f9; border:1px solid #bcc8d7; border-radius:6px; cursor:pointer; }
+    button span { color:#455569; font-size:14px; }
+    button:hover:not(:disabled) { border-color:#26466f; background:#ecf3fd; }
+    button:focus-visible { outline:2px solid #26466f; outline-offset:2px; }
+    button:disabled { opacity:.65; cursor:default; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>댓글에 사용할 계정 선택</h1>
+    <p id="status" role="status">계정을 고르면 해당 유튜브 창에서 초안을 입력합니다.</p>
+    <div class="accounts">
+      <button type="button" value="youtube1"><strong>유튜브1</strong><span>기본 과제용 계정</span></button>
+      <button type="button" value="youtube2"><strong>유튜브2</strong><span>추가 과제용 계정</span></button>
+      <button type="button" value="youtube3"><strong>유튜브3</strong><span>추가 과제용 계정</span></button>
+    </div>
+  </main>
+  <script>
+    const buttons = document.querySelectorAll('.accounts button');
+    for (const button of buttons) {
+      button.addEventListener('click', () => {
+        for (const option of buttons) option.disabled = true;
+        document.getElementById('status').textContent = `${button.querySelector('strong').textContent} 창 여는 중…`;
+        document.body.dataset.profileChoice = button.value;
+      });
+    }
+  </script>
+</body>
+</html>

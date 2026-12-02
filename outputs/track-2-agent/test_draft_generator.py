@@ -449,7 +449,7 @@ class DraftGeneratorTests(unittest.TestCase):
         self.assertIsNone(result["evidence"])
         self.assertEqual(result["drafts"], [])
 
-    def test_chrome_input_accepts_only_the_selected_profiles_generated_draft(self):
+    def test_chrome_picker_opens_only_for_a_generated_draft_from_the_local_app(self):
         from preview_server import PreviewServer
 
         video_id = "_Y2_l5AIMTE"
@@ -461,7 +461,7 @@ class DraftGeneratorTests(unittest.TestCase):
             origin = f"http://127.0.0.1:{server.server_port}"
 
             def send(origin=origin, **overrides):
-                body = {"profile": "youtube1", "video_id": video_id, "draft": draft, **overrides}
+                body = {"video_id": video_id, "draft": draft, **overrides}
                 connection = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
                 try:
                     connection.request("POST", "/api/comment-input", json.dumps(body),
@@ -473,13 +473,13 @@ class DraftGeneratorTests(unittest.TestCase):
 
             try:
                 with patch.object(server, "chrome_input", create=True) as chrome_input:
-                    chrome_input.enter.return_value = {"status": "entered"}
+                    chrome_input.enter.return_value = {"status": "entered", "profile": "유튜브1"}
                     self.assertEqual(send(origin="https://example.net")[0], 403)
-                    self.assertEqual(send(profile="youtube2")[0], 400)
+                    self.assertEqual(send(profile="youtube1")[0], 400)
                     self.assertEqual(send(draft="서버에서 생성하지 않은 입력")[0], 400)
                     self.assertEqual(send(video_id="newvid00001")[0], 400)
                     chrome_input.enter.assert_not_called()
-                    self.assertEqual(send(), (200, {"status": "entered"}))
+                    self.assertEqual(send(), (200, {"status": "entered", "profile": "유튜브1"}))
                     chrome_input.enter.assert_called_once_with(video_id, draft)
             finally:
                 server.shutdown()

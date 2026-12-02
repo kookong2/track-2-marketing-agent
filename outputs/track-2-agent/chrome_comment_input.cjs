@@ -1,15 +1,30 @@
 const { join } = require('node:path');
 const { createInterface } = require('node:readline');
 const { setTimeout: wait } = require('node:timers/promises');
+const { pathToFileURL } = require('node:url');
 
 const failure = error => ({ status: 'error', error });
+const profiles = new Map([['youtube1', '유튜브1'], ['youtube2', '유튜브2'], ['youtube3', '유튜브3']]);
+const pickerUrl = pathToFileURL(join(__dirname, '..', 'track-2-prototype', 'chrome-account.html')).href;
+
+async function chooseProfile(page) {
+  try {
+    await page.goto(pickerUrl, { waitUntil: 'domcontentloaded', timeout: 10000 });
+    const choice = await page.waitForFunction(() => document.body?.dataset.profileChoice, null, { timeout: 90000 });
+    const profile = await choice.jsonValue();
+    return page.url() === pickerUrl && profiles.has(profile) ? profile : null;
+  } catch (error) {
+    if (page.isClosed() || error.name === 'TimeoutError') return null;
+    throw error;
+  }
+}
 
 function isVideo(page, videoId) {
   const url = new URL(page.url());
   return url.origin === 'https://www.youtube.com' && url.pathname === '/watch' && url.searchParams.get('v') === videoId;
 }
 
-async function enterDraft(page, videoId, draft, typingDelay = 32) {
+async function enterDraft(page, videoId, draft, typingDelay = 32, profileLabel = '유튜브1') {
   if (!isVideo(page, videoId)) return failure('선택한 영상 페이지인지 확인할 수 없습니다.');
 
   const account = page.locator('ytd-masthead #avatar-btn').first();
@@ -17,9 +32,9 @@ async function enterDraft(page, videoId, draft, typingDelay = 32) {
   await account.or(signIn).first().waitFor({ timeout: 12000 }).catch(() => {});
   if (!await account.isVisible()) {
     if (await signIn.isVisible()) {
-      return { status: 'login_required', message: '열린 유튜브1 창에서 로그인한 뒤 입력 테스트를 다시 눌러 주세요.' };
+      return { status: 'login_required', message: `${profileLabel}에 먼저 로그인해 주세요. 최초 연결은 과제용 로그인 창에서 진행합니다.` };
     }
-    return failure('유튜브1의 로그인 상태를 확인하지 못했습니다. 열린 크롬 창을 확인해 주세요.');
+    return failure(`${profileLabel}의 로그인 상태를 확인하지 못했습니다. 열린 크롬 창을 확인해 주세요.`);
   }
 
   const comments = page.locator('ytd-comments:visible').first();
@@ -60,8 +75,14 @@ async function enterDraft(page, videoId, draft, typingDelay = 32) {
 
 async function run() {
   const lines = createInterface({ input: process.stdin });
-  let context;
-  let page;
+  const contexts = new Map();
+  let picker;
+  let stopping = false;
+  const closeBrowsers = () => Promise.allSettled([picker?.close(), ...Array.from(contexts.values(), context => context.close())]);
+  lines.once('close', () => {
+    stopping = true;
+    void closeBrowsers();
+  });
   for await (const line of lines) {
     let result;
     try {
@@ -70,34 +91,52 @@ async function run() {
           || typeof draft !== 'string' || !draft.trim() || /[\r\n]/.test(draft) || Array.from(draft).length > 120) {
         result = failure('올바른 영상과 댓글 초안이 필요합니다.');
       } else {
-        if (!context) {
-          const { chromium } = require('playwright');
-          const profile = join(process.env.LOCALAPPDATA, 'Track2MarketingAgent', 'Chrome', 'youtube1');
-          context = await chromium.launchPersistentContext(profile, {
-            channel: 'chrome', headless: false, chromiumSandbox: true, locale: 'ko-KR', viewport: null, timeout: 15000,
-          });
-          context.once('close', () => { context = undefined; page = undefined; });
+        const { chromium } = require('playwright');
+        const options = { channel: 'chrome', headless: false, chromiumSandbox: true, timeout: 15000 };
+        let profile;
+        try {
+          picker = await chromium.launch({ ...options, args: ['--window-size=580,560'] });
+          if (stopping) break;
+          const pickerPage = await picker.newPage({ viewport: null, locale: 'ko-KR' });
+          await pickerPage.bringToFront();
+          profile = await chooseProfile(pickerPage);
+        } finally {
+          await picker?.close().catch(() => {});
+          picker = undefined;
         }
-        if (!page || page.isClosed() || !isVideo(page, videoId)) {
-          page = context.pages().find(candidate => isVideo(candidate, videoId))
+        if (stopping) break;
+        if (!profile) {
+          result = { status: 'canceled', message: '계정 선택을 취소했습니다. 다시 열려면 댓글 달기를 눌러 주세요.' };
+        } else {
+          const label = profiles.get(profile);
+          let context = contexts.get(profile);
+          if (!context) {
+            const directory = join(process.env.LOCALAPPDATA, 'Track2MarketingAgent', 'Chrome', profile);
+            context = await chromium.launchPersistentContext(directory, { ...options, locale: 'ko-KR', viewport: null });
+            contexts.set(profile, context);
+            context.once('close', () => contexts.delete(profile));
+          }
+          if (stopping) break;
+          const page = context.pages().find(candidate => isVideo(candidate, videoId))
             ?? context.pages().find(candidate => candidate.url() === 'about:blank') ?? await context.newPage();
           if (!isVideo(page, videoId)) {
             await page.goto(`https://www.youtube.com/watch?v=${videoId}&hl=ko`, { waitUntil: 'domcontentloaded', timeout: 15000 });
           }
+          await page.bringToFront();
+          result = { ...await enterDraft(page, videoId, draft, 32, label), profile: label };
         }
-        await page.bringToFront();
-        result = await enterDraft(page, videoId, draft);
       }
     } catch (error) {
       result = error.code === 'MODULE_NOT_FOUND'
         ? failure('크롬 입력 테스트에 필요한 Playwright를 찾지 못했습니다.')
-        : failure('전용 크롬 창을 열지 못했습니다. 유튜브1 창이 이미 열려 있다면 닫고 다시 시도해 주세요.');
+        : failure('전용 크롬 창을 열지 못했습니다. 선택한 프로필 창이 이미 열려 있다면 닫고 다시 시도해 주세요.');
     }
+    if (stopping) break;
     process.stdout.write(`${JSON.stringify(result)}\n`);
   }
-  await context?.close();
+  await closeBrowsers();
 }
 
 if (require.main === module) run().catch(() => { process.exitCode = 1; });
 
-module.exports = { enterDraft };
+module.exports = { chooseProfile, enterDraft };

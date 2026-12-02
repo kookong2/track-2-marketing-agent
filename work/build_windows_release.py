@@ -32,6 +32,7 @@ APP_FILES = (
     "outputs/track-2-agent/sayuri-marriage.json", "outputs/track-2-agent/couple-compatibility.json",
     "outputs/track-2-agent/sample-video.json", "outputs/track-2-prototype/index.html",
     "outputs/track-2-prototype/wireframe-thumbnail.png",
+    "outputs/track-2-prototype/chrome-account.html",
 )
 DESKTOP_FILES = (
     "Track2MarketingAgent.exe", "Track2MarketingAgent.exe.config",

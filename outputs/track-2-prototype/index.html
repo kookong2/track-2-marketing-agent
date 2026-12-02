@@ -81,8 +81,6 @@
   .draft-choice:has(input:disabled) { cursor:default; }
   .post-note { margin-bottom:8px; }
   .posting-summary { margin-bottom:0; font-size:14px; }
-  .profile-choice { display:flex; align-items:center; flex-wrap:wrap; gap:4px 8px; }
-  .profile-choice select { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:5px; padding:4px; }
   #chrome-input-status:empty { display:none; }
   #post-preview { margin-bottom:8px; }
   #post-title { margin-top:2px; font-weight:700; }
@@ -235,7 +233,7 @@
 
     <section id="screen-3" class="screen" aria-labelledby="stage-3-title">
       <div class="row"><h2 id="stage-3-title" ><small>03</small>댓글 달기</h2><span id="daily-count" class="badge">오늘 0 / 10건</span></div>
-      <p class="sub post-note" id="post-note">크롬 테스트는 댓글 입력까지만 진행합니다.</p>
+      <p class="sub post-note" id="post-note">크롬에서 계정을 고르면 댓글란에 초안을 입력합니다.</p>
       <div class="work-body panel">
         <div id="post-preview" hidden>
           <p id="post-caption" class="field">게시할 댓글</p>
@@ -243,16 +241,9 @@
           <p id="post-draft" class="draft"></p>
         </div>
         <div class="row posting-summary">
-          <div class="profile-choice">
-            <label class="sub" for="chrome-profile">크롬 프로필</label>
-            <select id="chrome-profile" aria-describedby="post-note" disabled>
-              <option value="">프로필 선택</option>
-              <option value="youtube1">유튜브1</option>
-            </select>
-          </div>
           <span id="post-status" class="badge ready" role="status">영상 선택 대기</span>
+          <button id="mock-post" class="text-button" hidden disabled>모의 게시</button>
         </div>
-        <button id="chrome-input" class="text-button" hidden disabled>크롬 초안 입력 테스트</button>
         <p id="chrome-input-status" class="sub" role="status"></p>
         <ol class="phases" aria-label="실행 단계" hidden><li>프로필 열기</li><li>댓글 입력</li><li>게시 완료</li></ol>
         <button id="view-comment" class="text-button" aria-controls="comment-receipt" aria-expanded="false" hidden>댓글 보기</button>
@@ -322,11 +313,10 @@
     $('check-update').disabled = updatePending || busy;
     $('recommend-video').disabled = $('import-video').disabled = $('select-video').disabled = busy;
     $('post').disabled = !drafts.length || busy || posted || postedDrafts.size >= 10;
+    $('mock-post').hidden = !drafts.length || posted;
+    $('mock-post').disabled = $('post').disabled;
     $('draft-choices').disabled = $('regenerate').disabled = $('caption-manual').disabled = busy || posted;
     $('generate-from-caption').disabled = $('draft-retry').disabled = busy;
-    $('chrome-profile').disabled = !drafts.length || busy || posted;
-    $('chrome-input').hidden = !$('chrome-profile').value || !drafts.length || posted;
-    $('chrome-input').disabled = $('chrome-profile').disabled || !$('chrome-profile').value;
   }
 
   function showRecommendation(recommended, label = '추천 영상') {
@@ -334,7 +324,6 @@
     seenVideos.add(video.video_id);
     try { localStorage.setItem(seenKey, JSON.stringify([...seenVideos])); } catch {}
     drafts = [];
-    $('chrome-profile').value = '';
     text('chrome-input-status', '');
     $('select-video').checked = false;
     text('video-title', video.title);
@@ -570,35 +559,31 @@
     renderPosting();
   });
 
-  async function testChromeInput() {
-    const profile = $('chrome-profile').value;
-    if (!profile || $('chrome-profile').disabled) return;
+  $('post').addEventListener('click', async () => {
+    if ($('post').disabled) return;
     testingInput = true;
-    text('chrome-input-status', '유튜브1 창을 열고 초안을 입력하는 중…');
+    text('chrome-input-status', '');
+    setPhase(0, '크롬에서 계정 선택');
     updateControls();
     try {
       const response = await fetch('/api/comment-input', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({profile, video_id:video.video_id, draft:drafts[draftChoice]}),
+        body:JSON.stringify({video_id:video.video_id, draft:drafts[draftChoice]}),
       });
       const result = await response.json();
-      text('chrome-input-status', result.status === 'entered'
-        ? '초안 입력 완료 · 게시 대기'
+      const entered = response.ok && result.status === 'entered';
+      setPhase(-1, entered ? '초안 입력 완료' : '게시 대기');
+      text('chrome-input-status', entered
+        ? `${result.profile} 초안 입력 완료. 크롬에서 내용을 확인해 주세요.`
         : result.message || result.error || '전용 크롬 창을 확인해 주세요.');
     } catch {
+      setPhase(-1, '게시 대기');
       text('chrome-input-status', '크롬 입력 서버에 연결하지 못했습니다.');
     } finally {
       testingInput = false;
       updateControls();
     }
-  }
-
-  $('chrome-profile').addEventListener('change', () => {
-    updateControls();
-    text('chrome-input-status', '');
-    testChromeInput();
   });
-  $('chrome-input').addEventListener('click', testChromeInput);
 
   function setPhase(index, label) {
     text('post-status', label);
@@ -637,8 +622,8 @@
     if (posted) text('comment-receipt', `모의로 확인한 댓글: ${draft}`);
   }
 
-  $('post').addEventListener('click', async () => {
-    if ($('post').disabled) return;
+  $('mock-post').addEventListener('click', async () => {
+    if ($('mock-post').disabled) return;
     posting = true;
     updateControls();
     text('post-caption', '댓글 입력 · 모의');

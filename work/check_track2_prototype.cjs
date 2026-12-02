@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
-const { enterDraft } = require('../outputs/track-2-agent/chrome_comment_input.cjs');
+const { enterDraft, chooseProfile } = require('../outputs/track-2-agent/chrome_comment_input.cjs');
 
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
@@ -22,8 +22,8 @@ const { enterDraft } = require('../outputs/track-2-agent/chrome_comment_input.cj
     await page.route('**/api/comment-input', route => {
       chromeRequests.push(route.request().postDataJSON());
       return route.fulfill({json:chromeRequests.length === 1
-        ? {status:'login_required', message:'열린 유튜브1 창에서 로그인한 뒤 입력 테스트를 다시 눌러 주세요.'}
-        : {status:'entered'}});
+        ? {status:'login_required', message:'유튜브1에 먼저 로그인해 주세요.'}
+        : {status:'entered', profile:'유튜브1'}});
     });
     await page.route('**/api/video', route => {
       const {url} = route.request().postDataJSON();
@@ -177,14 +177,15 @@ const { enterDraft } = require('../outputs/track-2-agent/chrome_comment_input.cj
     assert.match(expected, /^01:03 /);
     const timestampLink = page.locator('#post-draft').getByRole('link', { name:'01:03 영상 구간 열기' });
     assert.equal(await timestampLink.getAttribute('href', { timeout:2000 }), `https://www.youtube.com/watch?v=${initialVideoId}&t=63s`);
-    await page.getByLabel('크롬 프로필', {exact:true}).selectOption('youtube1');
-    await page.getByText(/열린 유튜브1 창에서 로그인한 뒤/).waitFor();
-    assert.deepEqual(chromeRequests[0], {profile:'youtube1', video_id:initialVideoId, draft:chosen});
-    await button('크롬 초안 입력 테스트').click();
-    await page.getByText('초안 입력 완료 · 게시 대기', {exact:true}).waitFor();
+    assert.equal(await page.getByRole('combobox', {name:'크롬 프로필'}).count(), 0);
+    await button('댓글 달기').click();
+    await page.getByText('유튜브1에 먼저 로그인해 주세요.', {exact:true}).waitFor();
+    assert.deepEqual(chromeRequests[0], {video_id:initialVideoId, draft:chosen});
+    await button('댓글 달기').click();
+    await page.getByText('유튜브1 초안 입력 완료. 크롬에서 내용을 확인해 주세요.', {exact:true}).waitFor();
     assert.deepEqual(chromeRequests[1], chromeRequests[0]);
     assert.equal(await page.locator('#history tr').count(), 0);
-    await button('댓글 달기').click();
+    await button('모의 게시').click();
     assert.equal(await page.locator('.phases').isVisible(), true);
     await page.waitForFunction(() => document.querySelector('#post-draft').textContent.length > 0);
     const partial = await page.locator('#post-draft').innerText();
@@ -281,6 +282,14 @@ const { enterDraft } = require('../outputs/track-2-agent/chrome_comment_input.cj
     assert.equal(await button('초안 생성 다시 시도').isVisible(), true);
     assert.equal(await button('댓글 달기').isEnabled(), false);
     assert.equal(await page.locator('#draft-panel').isVisible(), false);
+    const picker = await browser.newPage();
+    const firstChoice = chooseProfile(picker);
+    await picker.getByRole('button', {name:/유튜브1/}).click();
+    assert.equal(await firstChoice, 'youtube1');
+    const canceledChoice = chooseProfile(picker);
+    await picker.getByRole('button', {name:/유튜브3/}).waitFor();
+    await picker.close();
+    assert.equal(await canceledChoice, null);
     const composer = await browser.newPage();
     const testVideoId = '_Y2_l5AIMTE';
     const testVideoUrl = `https://www.youtube.com/watch?v=${testVideoId}`;

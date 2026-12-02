@@ -102,9 +102,9 @@ class PreviewHandler(SimpleHTTPRequestHandler):
 
     def enter_comment_draft(self, request):
         video_id, draft = request.get("video_id"), request.get("draft")
-        if (set(request) != {"profile", "video_id", "draft"} or request["profile"] != "youtube1"
-                or not isinstance(video_id, str) or not VIDEO_ID.fullmatch(video_id) or not isinstance(draft, str)):
-            self.send_json(400, {"error": "유튜브1 프로필과 생성된 영상 초안을 선택해 주세요."})
+        if (set(request) != {"video_id", "draft"} or not isinstance(video_id, str)
+                or not VIDEO_ID.fullmatch(video_id) or not isinstance(draft, str)):
+            self.send_json(400, {"error": "영상을 불러와 생성된 초안을 선택해 주세요."})
             return
         with self.server.draft_lock:
             exists = any(cached_id == video_id and draft in result["drafts"]

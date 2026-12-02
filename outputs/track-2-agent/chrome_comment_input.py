@@ -19,10 +19,10 @@ class ChromeCommentInput:
                 self.start()
             self.process.stdin.write(json.dumps({"video_id": video_id, "draft": draft}) + "\n")
             self.process.stdin.flush()
-            return self.responses.get(timeout=65)
+            return self.responses.get(timeout=190)
         except FileNotFoundError:
             return {"status": "error", "error": "크롬 입력 테스트에 필요한 Node.js를 찾지 못했습니다."}
-        except (Empty, OSError):
+        except (Empty, OSError, ValueError):
             self.stop()
             return {"status": "error", "error": "전용 크롬 창에 연결하지 못했습니다. 다시 시도해 주세요."}
         finally:
@@ -66,5 +66,11 @@ class ChromeCommentInput:
         process.stdout.close()
 
     def close(self):
+        process = self.process
+        if process is not None:
+            try:
+                process.stdin.close()
+            except OSError:
+                pass
         with self.lock:
             self.stop()
