@@ -190,6 +190,35 @@ class DraftGeneratorTests(unittest.TestCase):
         self.assertEqual(generate_drafts(dict(MATERIAL, captions=[]), lambda *_: response)["drafts"], [])
         self.assertEqual(generate_drafts(MATERIAL, lambda *_: dict(response, drafts=["짧은 문장"]))["drafts"], [])
 
+    def test_casual_tone_reuses_the_requested_video_clip(self):
+        from draft_generator import generate_drafts
+
+        video = dict(MATERIAL, video_id="mk5P0OuN4bM", captions=[], duration_seconds=2382)
+        draft = "결혼 얘기 나오니까 웃음으로 넘기는 장면 너무 현실 같네요 ㅋㅋ 붉은실 운명원 궁합도 좀 궁금해져요."
+
+        def generate(prompt, _media, _schema, *, video_url, video_clip):
+            self.assertIn("편한 댓글체", prompt)
+            self.assertIn("ㅠㅠ", prompt)
+            self.assertEqual(video_clip, (61, 81))
+            return dict(READY, drafts=[draft])
+
+        result = generate_drafts(video, generate, video_evidence=True, tone="casual", start_seconds=61)
+        self.assertEqual(result["evidence"]["start_seconds"], 61)
+        self.assertEqual(result["drafts"], ["01:01 " + draft])
+
+    def test_explicit_tone_restricts_caption_regeneration_to_the_current_time(self):
+        from draft_generator import generate_drafts
+
+        captions = [*MATERIAL["captions"], {"id": "s02", "start_seconds": 63, "text": "그럴 수도 있죠."}]
+
+        def generate(prompt, media, _schema):
+            self.assertIn("담백한 해요체", prompt)
+            self.assertEqual(media["captions"], [captions[0]])
+            return dict(READY, drafts=[READY["draft"]])
+
+        result = generate_drafts(dict(MATERIAL, captions=captions), generate, tone="plain", start_seconds=42)
+        self.assertEqual(result["evidence"]["timestamp"], "00:42")
+
     def test_candidate_timestamps_use_source_seconds_and_count_toward_length_limit(self):
         from draft_generator import generate_drafts
 
@@ -400,7 +429,7 @@ class DraftGeneratorTests(unittest.TestCase):
         video_id = "_Y2_l5AIMTE"
         draft = "01:03 " + READY["draft"]
         with PreviewServer(0) as server:
-            server.drafts[(video_id, "")] = {"status": "ready", "drafts": [draft]}
+            server.drafts[(video_id, "", "plain", None)] = {"status": "ready", "drafts": [draft]}
             thread = Thread(target=server.serve_forever, daemon=True)
             thread.start()
             origin = f"http://127.0.0.1:{server.server_port}"

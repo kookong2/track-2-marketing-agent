@@ -4,7 +4,7 @@
 
 ## Windows에서 실행
 
-1. [Windows x64 설치 파일 다운로드](https://github.com/kookong2/track-2-marketing-agent/releases/download/v0.1.7/Track2MarketingAgent-0.1.7-win-x64.msi)를 선택하고 설치 파일을 실행한 뒤 **설치**를 누릅니다.
+1. [Windows x64 설치 파일 다운로드](https://github.com/kookong2/track-2-marketing-agent/releases/download/v0.1.8/Track2MarketingAgent-0.1.8-win-x64.msi)를 선택하고 설치 파일을 실행한 뒤 **설치**를 누릅니다.
 2. 설치 완료 화면에서 **대시보드 실행**을 누르면 Windows 앱 창이 열립니다. 심사용 설치판은 서버에 연결하므로 API 키를 입력할 필요가 없습니다. 이후에는 바탕화면의 **트랙 2 마케팅 에이전트**를 열면 됩니다.
 3. 앱을 열면 최근 연애·궁합 영상을 추천합니다. 같은 PC에서 앞서 표시한 영상은 최근 1,000개까지 이력에 저장해 다음 추천에서 제외합니다. `새 영상 추천` 또는 `유튜브 링크로 불러오기`로 다른 영상을 고르고, 초안과 재생 근거를 확인합니다.
 4. 크롬 입력 테스트에는 Google Chrome이 필요합니다. 처음 한 번 시작 메뉴의 **트랙 2 유튜브1 로그인**을 실행해 과제용 YouTube 계정으로 로그인하고 그 창을 닫습니다. 대시보드에서 **크롬 프로필 → 유튜브1**을 선택하면 같은 프로필로 영상이 열리고 초안이 입력됩니다. [자세한 실행 안내](outputs/track-2-agent/README.md)

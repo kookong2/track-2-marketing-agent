@@ -49,9 +49,28 @@ class DemoServiceTests(unittest.TestCase):
                 {"operation": "drafts", "video_id": "_Y2_l5AIMTE", "prompt": "arbitrary"},
                 {"operation": "video", "video_id": "https://example.com"},
                 {"operation": "comment-input", "video_id": "_Y2_l5AIMTE"},
+                {"operation": "drafts", "video_id": "_Y2_l5AIMTE", "tone": "anything"},
+                {"operation": "drafts", "video_id": "_Y2_l5AIMTE", "tone": []},
+                {"operation": "drafts", "video_id": "_Y2_l5AIMTE", "start_seconds": False},
             ):
                 self.assertGreaterEqual(dispatch(body)[0], 400)
         generate.assert_not_called()
+
+    @patch("api.demo.lookup_video", return_value={"video_id": "newvid00001", "needs_transcript": True})
+    @patch("api.demo.generate_drafts")
+    def test_demo_draft_cache_distinguishes_tones_and_requested_times(self, generate, _lookup):
+        generate.side_effect = lambda _video, **kwargs: {"status": "ready", "drafts": [kwargs]}
+        request = {"operation": "drafts", "video_id": "newvid00001", "refresh": False}
+        with patch.dict(os.environ, DEMO_ENV), patch("api.demo.automatic_drafts", OrderedDict()):
+            for tone, start in (("plain", None), ("casual", None), ("casual", 12)):
+                payload = {**request, "tone": tone}
+                if start is not None:
+                    payload["start_seconds"] = start
+                expected = {"status": "ready", "drafts": [{"video_evidence": True, "tone": tone,
+                                                           "start_seconds": start}]}
+                self.assertEqual(dispatch(payload), (200, expected))
+                self.assertEqual(dispatch(payload), (200, expected))
+        self.assertEqual(generate.call_count, 3)
 
     @patch("demo_service.urlopen")
     def test_client_uses_demo_without_provider_keys(self, open_url):
@@ -84,7 +103,7 @@ class DemoServiceTests(unittest.TestCase):
                 thread.join()
         open_url.assert_called_once()
         self.assertEqual(json.loads(open_url.call_args.args[0].data),
-                         {"operation": "drafts", "video_id": "_Y2_l5AIMTE", "refresh": False})
+                         {"operation": "drafts", "video_id": "_Y2_l5AIMTE", "refresh": False, "tone": "plain"})
 
     @patch("api.demo.generate_drafts")
     def test_demo_with_missing_server_keys_calls_no_provider(self, generate):

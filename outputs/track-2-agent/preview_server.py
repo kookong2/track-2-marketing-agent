@@ -14,7 +14,7 @@ from threading import Lock, Thread
 
 from chrome_comment_input import ChromeCommentInput
 from demo_service import DemoClient, DemoError
-from draft_generator import generate_drafts
+from draft_generator import draft_options, generate_drafts
 from gemini_api import GeminiError
 from youtube_discovery import (MAX_TRANSCRIPT, VIDEO_ID, VIDEOS, VideoDiscovery, YouTubeError,
                                lookup_video, parse_transcript, video_id_from_url)
@@ -108,7 +108,7 @@ class PreviewHandler(SimpleHTTPRequestHandler):
             return
         with self.server.draft_lock:
             exists = any(cached_id == video_id and draft in result["drafts"]
-                         for (cached_id, _), result in self.server.drafts.items())
+                         for (cached_id, *_), result in self.server.drafts.items())
         if not exists:
             self.send_json(400, {"error": "이 영상의 초안을 새로 생성한 뒤 다시 시도해 주세요."})
             return
@@ -167,8 +167,14 @@ class PreviewHandler(SimpleHTTPRequestHandler):
 
     def create_drafts(self, request):
         video_id = request.get("video_id")
-        if not isinstance(video_id, str) or type(request.get("refresh")) is not bool or set(request) - {"video_id", "refresh", "transcript"}:
+        if (not isinstance(video_id, str) or type(request.get("refresh")) is not bool
+                or set(request) - {"video_id", "refresh", "transcript", "tone", "start_seconds"}):
             self.send_json(400, {"error": "올바른 초안 요청이 필요합니다."})
+            return
+        try:
+            tone, start = draft_options(request)
+        except ValueError as error:
+            self.send_json(400, {"error": str(error)})
             return
         video = VIDEOS.get(video_id) or self.server.discovered.get(video_id)
         if not video:
@@ -188,7 +194,7 @@ class PreviewHandler(SimpleHTTPRequestHandler):
                 self.send_json(400, {"error": "자막을 읽지 못했습니다. 원문을 다시 복사해 주세요."})
                 return
             video = {**video, "captions": captions}
-        cache_key = (video_id, transcript_key)
+        cache_key = (video_id, transcript_key, tone, start)
 
         if not self.server.demo and not os.getenv("GEMINI_API_KEY", "").strip():
             self.send_json(503, {"error": "Gemini API 키를 설정해 미리보기 서버를 다시 시작해 주세요."})
@@ -199,9 +205,11 @@ class PreviewHandler(SimpleHTTPRequestHandler):
                 if result is None or request["refresh"]:
                     if self.server.demo:
                         data = {"transcript": request["transcript"]} if transcript_key not in ("", "video") else {}
-                        result = self.server.demo.request("drafts", video_id=video_id, refresh=request["refresh"], **data)
+                        if start is not None:
+                            data["start_seconds"] = start
+                        result = self.server.demo.request("drafts", video_id=video_id, refresh=request["refresh"], tone=tone, **data)
                     else:
-                        result = generate_drafts(video, video_evidence=video_evidence)
+                        result = generate_drafts(video, video_evidence=video_evidence, tone=tone, start_seconds=start)
                     if result["status"] == "ready":
                         self.server.drafts[cache_key] = result
         except (DemoError, GeminiError) as error:

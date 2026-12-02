@@ -11,7 +11,7 @@ from time import monotonic
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "outputs" / "track-2-agent"))
 
-from draft_generator import generate_drafts
+from draft_generator import draft_options, generate_drafts
 from gemini_api import GeminiError
 from youtube_discovery import (MAX_TRANSCRIPT, VIDEO_ID, VIDEOS, VideoDiscovery,
                                YouTubeError, lookup_video, parse_transcript)
@@ -49,19 +49,19 @@ class DemoRateLimit:
 rate_limit = DemoRateLimit()
 
 
-def cached_analysis(video_id):
+def cached_analysis(key):
     with automatic_drafts_lock:
-        entry = automatic_drafts.pop(video_id, None)
+        entry = automatic_drafts.pop(key, None)
         if entry is None or entry[0] <= monotonic():
             return None
-        automatic_drafts[video_id] = entry
+        automatic_drafts[key] = entry
         return entry[1]
 
 
-def remember_analysis(video_id, result):
+def remember_analysis(key, result):
     with automatic_drafts_lock:
-        automatic_drafts[video_id] = (monotonic() + DRAFT_CACHE_SECONDS, result)
-        automatic_drafts.move_to_end(video_id)
+        automatic_drafts[key] = (monotonic() + DRAFT_CACHE_SECONDS, result)
+        automatic_drafts.move_to_end(key)
         if len(automatic_drafts) > DRAFT_CACHE_LIMIT:
             automatic_drafts.popitem(last=False)
 
@@ -75,10 +75,16 @@ def dispatch(request):
             return INVALID
     elif operation in ("video", "drafts"):
         video_id = request.get("video_id")
-        allowed = {"operation", "video_id", "transcript", "refresh"} if operation == "drafts" else {"operation", "video_id"}
+        allowed = {"operation", "video_id"}
+        if operation == "drafts":
+            allowed.update(("transcript", "refresh", "tone", "start_seconds"))
         if set(request) - allowed or not isinstance(video_id, str) or not VIDEO_ID.fullmatch(video_id):
             return INVALID
         if "refresh" in request and type(request["refresh"]) is not bool:
+            return INVALID
+        try:
+            tone, start = draft_options(request)
+        except ValueError:
             return INVALID
     else:
         return INVALID
@@ -102,9 +108,10 @@ def dispatch(request):
     try:
         if operation == "recommend":
             return 200, {"video": discovery.recommend(set(seen) | VIDEOS.keys())}
+        cache_key = (video_id, tone, start)
         cacheable = operation == "drafts" and "refresh" in request and captions is None
         if cacheable and not request["refresh"]:
-            cached = cached_analysis(video_id)
+            cached = cached_analysis(cache_key)
             if cached is not None:
                 return 200, cached
         video = VIDEOS.get(video_id) or lookup_video(video_id)
@@ -115,9 +122,9 @@ def dispatch(request):
         if video.get("needs_transcript") and captions:
             video = {**video, "captions": captions}
         video_evidence = bool(video.get("needs_transcript") and captions is None)
-        result = generate_drafts(video, video_evidence=video_evidence)
+        result = generate_drafts(video, video_evidence=video_evidence, tone=tone, start_seconds=start)
         if cacheable and video_evidence and result["status"] == "ready":
-            remember_analysis(video_id, result)
+            remember_analysis(cache_key, result)
         return 200, result
     except (GeminiError, YouTubeError) as error:
         return 502, {"error": str(error)}

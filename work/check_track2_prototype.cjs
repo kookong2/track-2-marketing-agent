@@ -64,7 +64,9 @@ const { enterDraft } = require('../outputs/track-2-agent/chrome_comment_input.cj
           return route.fulfill({json:{status:'needs_review',reason:'댓글에 넣을 재생 시간을 확인하지 못했습니다.',drafts:[]}});
         }
         const quote = '궁합은 어떤가요?';
-        const draft = '결혼 시기를 이야기하다 서로의 궁합을 묻는 장면이 인상적이네요. 붉은실 운명원에서는 이런 궁합을 어떻게 풀어볼까요?';
+        const draft = payload.tone === 'casual'
+          ? '결혼 얘기하다 갑자기 궁합 묻는 거 너무 현실 같네요 ㅋㅋ 붉은실 운명원에서는 어떻게 풀어볼지 궁금해요.'
+          : '결혼 시기를 이야기하다 서로의 궁합을 묻는 장면이 인상적이네요. 붉은실 운명원에서는 이런 궁합을 어떻게 풀어볼까요?';
         return route.fulfill({json:{
           status:'ready', issue:'두 사람의 궁합과 결혼 시기가 궁금하다.',
           evidence:{
@@ -104,6 +106,9 @@ const { enterDraft } = require('../outputs/track-2-agent/chrome_comment_input.cj
     assert.ok(post.y >= first.y + first.height);
     assert.ok(review.x > first.x);
     const button = text => page.getByRole('button', { name: text, exact: true });
+    const tone = page.getByRole('combobox', { name:'말투', exact:true });
+    assert.equal(await tone.inputValue({timeout:2000}), 'plain');
+    assert.deepEqual(await tone.locator('option').allTextContents(), ['담백한 해요체', '편한 댓글체']);
 
     assert.equal(await button('댓글 달기').isEnabled(), false);
     assert.equal(await page.getByRole('table').isVisible(), false, 'empty history only shows the empty message');
@@ -159,7 +164,7 @@ const { enterDraft } = require('../outputs/track-2-agent/chrome_comment_input.cj
     await button('초안 다시 생성').click();
     await page.getByText('초안 준비됨').waitFor();
     assert.notEqual(await page.locator('#draft').textContent(), originalDraft);
-    assert.deepEqual(requests, [{video_id:initialVideoId, refresh:false}, {video_id:initialVideoId, refresh:true}]);
+    assert.deepEqual(requests, [{video_id:initialVideoId, refresh:false, tone:'plain'}, {video_id:initialVideoId, refresh:true, tone:'plain'}]);
     assert.equal(await recommendedDraft.isChecked(), true);
     assert.equal(await button('댓글 달기').isEnabled(), true);
     await page.getByText('다른 초안 2개', { exact: true }).click();
@@ -202,19 +207,26 @@ const { enterDraft } = require('../outputs/track-2-agent/chrome_comment_input.cj
     assert.equal(await button('댓글 달기').isEnabled(), false);
     await replacement.check();
     await page.getByText('초안 준비됨').waitFor();
-    assert.deepEqual(requests.at(-1), {video_id:'newvid00001',refresh:false});
+    assert.deepEqual(requests.at(-1), {video_id:'newvid00001',refresh:false,tone:'plain'});
     assert.equal(await page.getByLabel('유튜브 자막', {exact:true}).isVisible(), false);
     await button('영상 발화 자동 분석 · 22:49부터 재생').click();
     assert.match(await page.locator('#review-media iframe').getAttribute('src'), /newvid00001\?start=1369&/);
     assert.equal(await page.locator('#post-draft a').getAttribute('href'),
       'https://www.youtube.com/watch?v=newvid00001&t=1369s');
     assert.equal(await page.locator('#speech-note').isVisible(), true);
+    await tone.selectOption('casual');
+    await page.locator('#draft').filter({hasText:/22:49.*ㅋㅋ/}).waitFor();
+    assert.deepEqual(requests.at(-1), {video_id:'newvid00001',refresh:true,tone:'casual',start_seconds:1369});
+    assert.equal(await page.locator('#post-draft a').getAttribute('href'),
+      'https://www.youtube.com/watch?v=newvid00001&t=1369s');
+    assert.ok((await page.context().cookies('http://127.0.0.1:4188/'))
+      .some(cookie => cookie.name === 'track2_draft_tone' && cookie.value === 'casual'));
     const transcript = '22:49\n저희 둘의 만약에 궁합은 어떤가요?';
     await button('자막 직접 입력').click();
     await page.getByLabel('유튜브 자막', {exact:true}).fill(transcript);
     await button('초안 생성').click();
     await page.getByText('초안 준비됨').waitFor();
-    assert.deepEqual(requests.at(-1), {video_id:'newvid00001',refresh:false,transcript});
+    assert.deepEqual(requests.at(-1), {video_id:'newvid00001',refresh:false,tone:'casual',transcript});
     assert.equal(await page.locator('#speech-note').isVisible(), false);
     assert.equal(await button('근거 자막 · 22:49부터 재생').isVisible(), true);
     assert.equal(await page.locator('#watch-original').getAttribute('href'), 'https://www.youtube.com/watch?v=newvid00001&t=1369s');
@@ -222,10 +234,11 @@ const { enterDraft } = require('../outputs/track-2-agent/chrome_comment_input.cj
     assert.equal(await page.locator('#history tr').count(), 1);
     await page.reload();
     await page.getByRole('radio', {name:/최근 연애 고민 상담/}).waitFor();
+    assert.equal(await tone.inputValue(), 'casual');
     assert.ok(searches.at(-1).seen.includes('newvid00001'), 'seen videos survive refresh');
     await button('새 영상 추천').click();
     await page.getByText(/조건에 맞는 새 영상을 찾지 못했습니다/).waitFor();
-    assert.equal(requests.length, 4, 'searching for new videos does not request draft generation');
+    assert.equal(requests.length, 5, 'searching for new videos does not request draft generation');
 
     await page.setViewportSize({ width: 375, height: 800 });
     await page.getByText('유튜브 링크로 불러오기', {exact:true}).click();
@@ -239,12 +252,12 @@ const { enterDraft } = require('../outputs/track-2-agent/chrome_comment_input.cj
     await page.getByRole('radio',{name:/링크로 불러온 커플 상담/}).waitFor();
     assert.equal(await page.getByRole('radio',{name:/링크로 불러온 커플 상담/}).isChecked(), true);
     await page.getByText('댓글에 넣을 재생 시간을 확인하지 못했습니다.').waitFor();
-    assert.deepEqual(requests.at(-1), {video_id:'direct00001',refresh:false});
+    assert.deepEqual(requests.at(-1), {video_id:'direct00001',refresh:false,tone:'casual'});
     assert.equal(await page.getByLabel('유튜브 자막',{exact:true}).isVisible(), true);
     assert.equal(await button('댓글 달기').isEnabled(), false);
     await button('초안 생성 다시 시도').click();
     await page.getByText('초안 준비됨').waitFor();
-    assert.deepEqual(requests.at(-1), {video_id:'direct00001',refresh:true});
+    assert.deepEqual(requests.at(-1), {video_id:'direct00001',refresh:true,tone:'casual'});
     assert.equal(await page.locator('#watch-original').getAttribute('href'), 'https://www.youtube.com/watch?v=direct00001&t=1369s');
     assert.equal(await button('영상 재생').isVisible(), false);
     assert.equal(await page.locator('#evidence-time').textContent(), '영상 발화 자동 분석 · 22:49');
