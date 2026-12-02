@@ -14,7 +14,7 @@
   button, input, textarea { font:inherit; }
   button { min-height:43px; padding:0 18px; border:1px solid var(--line); border-radius:6px; background:var(--white); color:var(--accent); font-weight:700; cursor:pointer; }
   button:hover:not(:disabled) { background:var(--selected); }
-  :is(button, input, textarea, a, summary):focus-visible { outline:3px solid #4b7ab3; outline-offset:3px; }
+  :is(button, input, textarea, a, summary, .table-wrap):focus-visible { outline:3px solid #4b7ab3; outline-offset:3px; }
   button:disabled { color:var(--muted); background:var(--soft); cursor:default; }
   button.primary:not(:disabled) { background:var(--accent); color:var(--white); border-color:var(--accent); }
   button.primary:hover:not(:disabled) { background:#193557; }
@@ -91,17 +91,32 @@
   .phases { display:flex; flex-wrap:wrap; gap:2px 16px; list-style:circle; padding-left:16px; margin:6px 0 0; color:var(--muted); font-size:13px; }
   .phases [aria-current] { color:var(--accent); font-weight:700; list-style:disc; }
   .history-panel { flex:1 0 auto; }
+  #review-history { display:none; }
   .history-panel:has(.table-wrap[hidden]) { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; }
   .history-panel h3 { font-size:16px; }
   .history-panel details img { display:block; max-width:min(100%, 240px); margin-top:4px; border:1px solid var(--line); }
-  .table-wrap { overflow-x:auto; }
+  .table-wrap { max-height:clamp(10rem,32dvh,24rem); overflow:auto; overscroll-behavior:contain; }
+  #history tr { cursor:pointer; }
+  #history tr:hover, #history tr:focus-within { background:var(--soft); }
+  .history-title { display:block; min-height:28px; padding:0; text-align:left; border:0; background:transparent; }
+  .history-title:hover { text-decoration:underline; }
   td { vertical-align:top; overflow-wrap:anywhere; }
   td:first-child,td:nth-child(3) { white-space:nowrap; }
   table { border-collapse:collapse; width:100%; font-size:13px; text-align:left; }
   th { color:var(--muted); }
   th, td { padding:3px 6px 3px 0; }
   tr > :last-child { min-width:106px; }
-  thead { border-bottom:1px solid var(--line); }
+  thead { position:sticky; top:0; z-index:1; background:var(--white); border-bottom:1px solid var(--line); }
+  .history-dialog { width:min(38rem,calc(100% - 24px)); max-height:calc(100dvh - 24px); padding:clamp(14px,2vw,22px);
+    border:1px solid var(--line); border-radius:9px; background:var(--white); color:var(--ink); overflow:auto; overflow-wrap:anywhere; }
+  .history-dialog::backdrop { background:rgb(23 35 52 / 52%); }
+  .history-dialog h2 { font-size:20px; }
+  .history-dialog h3 { margin-top:10px; }
+  .history-meta { display:flex; flex-wrap:wrap; gap:8px 18px; margin:12px 0; padding:10px 12px; background:var(--soft); border-radius:5px; }
+  .history-meta dd { margin:2px 0 0; font-size:14px; }
+  #history-detail-draft { margin:4px 0 12px; white-space:pre-wrap; }
+  #history-detail-note { margin-bottom:8px; }
+  #history-detail-capture img { display:block; max-width:100%; max-height:38dvh; margin-top:6px; border:1px solid var(--line); }
   .workspace { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; gap:var(--section-gap); word-break:keep-all; overflow-wrap:anywhere; }
   .workspace:has(#selected-card[hidden]) :is(#screen-2, #screen-3) { display:none; }
   .screen h2 { display:flex; align-items:center; gap:8px; font-size:20px; }
@@ -113,13 +128,15 @@
     #screen-1 { grid-area:video; }
     #screen-2 { grid-area:review; }
     #screen-3 { grid-area:post; }
+    #review-history { display:block; }
+    #review-history:not(:empty) { margin-top:var(--section-gap); }
     @media (max-height:51.99rem) {
       .workspace:has(#selected-card:not([hidden])) .video-choice { grid-template-columns:clamp(4rem,23%,6rem) minmax(0,1fr); }
     }
     @media (min-height:52rem) {
       .video-choice { grid-template-columns:clamp(6rem,40%,10rem) minmax(0,1fr); }
-      .history-panel:has(.table-wrap[hidden]) { display:grid; grid-template-rows:auto minmax(min-content,1fr); background:var(--soft); }
-      #history-empty { align-self:center; justify-self:center; }
+      main > .history-panel:has(.table-wrap[hidden]) { display:grid; grid-template-rows:auto minmax(min-content,1fr); background:var(--soft); }
+      main > .history-panel #history-empty { align-self:center; justify-self:center; }
     }
     .workspace:has(#selected-card[hidden]) .video-grid {
       grid-template-columns:repeat(auto-fit,minmax(10rem,1fr)); gap:clamp(10px,1.25cqi,20px);
@@ -254,6 +271,7 @@
         </div>
       </div>
       </div>
+      <div id="review-history"></div>
     </section>
 
     <section id="screen-3" class="screen" aria-labelledby="stage-3-title">
@@ -267,23 +285,46 @@
         </div>
         <div class="row posting-summary">
           <span id="post-status" class="badge ready" role="status">영상 선택 대기</span>
+          <a id="posted-comment-link" target="_blank" rel="noopener noreferrer" hidden>댓글 보기</a>
           <button id="mock-post" class="text-button" hidden disabled>모의 게시</button>
         </div>
         <p id="chrome-input-status" class="sub" role="status"></p>
         <button id="choose-other-account" class="text-button" hidden disabled>다른 계정 선택</button>
-        <ol class="phases" aria-label="실행 단계" hidden><li>프로필 열기</li><li>댓글 입력</li><li>게시 완료</li></ol>
+        <ol class="phases" aria-label="실행 단계" hidden><li>프로필 열기</li><li>댓글 입력</li><li>게시 확인</li></ol>
         <button id="view-comment" class="text-button" aria-controls="comment-receipt" aria-expanded="false" hidden>댓글 보기</button>
         <p id="comment-receipt" class="sub" hidden></p>
         <button id="post" class="primary" aria-describedby="post-note" disabled>댓글 달기</button>
       </div>
     </section>
     </div>
-      <div class="panel history-panel"><h3>게시 이력</h3><div id="history-table" class="table-wrap" hidden>
+      <div id="publication-history" class="panel history-panel"><h3>게시 이력</h3>
+        <div id="history-table" class="table-wrap" role="region" aria-label="게시 이력 목록" tabindex="0" hidden>
         <table aria-label="게시 이력"><thead><tr><th scope="col">시간</th><th scope="col">영상</th><th scope="col">프로필</th><th scope="col">댓글</th><th scope="col">결과</th></tr></thead><tbody id="history"></tbody></table>
       </div><p id="history-empty" class="sub">아직 게시한 댓글이 없습니다.</p></div>
 
   </main>
 </div>
+<dialog id="history-detail" class="history-dialog" aria-labelledby="history-detail-heading">
+  <div class="row">
+    <h2 id="history-detail-heading">게시 이력 상세</h2>
+    <form method="dialog"><button class="recommend-button" autofocus>닫기</button></form>
+  </div>
+  <h3 id="history-detail-title"></h3>
+  <dl class="history-meta">
+    <div><dt class="field">게시 시간</dt><dd><time id="history-detail-time"></time></dd></div>
+    <div><dt class="field">프로필</dt><dd id="history-detail-profile"></dd></div>
+    <div><dt class="field">결과</dt><dd id="history-detail-status"></dd></div>
+  </dl>
+  <p class="field">댓글 내용</p>
+  <p id="history-detail-draft" class="draft"></p>
+  <p id="history-detail-note" class="sub" hidden></p>
+  <a id="history-detail-link" target="_blank" rel="noopener noreferrer" hidden>유튜브 댓글 열기</a>
+  <details id="history-detail-capture" hidden>
+    <summary>실패 화면 보기</summary>
+    <img id="history-detail-image" alt="실패가 발생한 크롬 화면">
+  </details>
+  <p id="history-detail-no-link" class="sub" hidden>확인된 결과 링크가 없습니다.</p>
+</dialog>
 <script>
   const $ = id => document.getElementById(id);
   const text = (id, value) => { $(id).textContent = value; };
@@ -292,6 +333,19 @@
   const postedDrafts = new Map();
   const blockedPublications = new Map();
   const historyDate = new Intl.DateTimeFormat('ko-KR', {timeZone:'Asia/Seoul', month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit'});
+  const historyDetailDate = new Intl.DateTimeFormat('ko-KR', {
+    timeZone:'Asia/Seoul', year:'numeric', month:'numeric', day:'numeric', hour:'numeric', minute:'2-digit', second:'2-digit',
+  });
+  const historyPanel = $('publication-history');
+  const historyHome = historyPanel.parentElement;
+  const reviewHistory = $('review-history');
+  new ResizeObserver(() => {
+    const target = reviewHistory.offsetWidth ? reviewHistory : historyHome;
+    if (historyPanel.parentElement === target) return;
+    const focused = historyPanel.contains(document.activeElement) ? document.activeElement : null;
+    target.append(historyPanel);
+    focused?.focus({preventScroll:true});
+  }).observe(reviewHistory);
   const seenVideos = new Set();
   const seenKey = 'track2-seen-videos';
   const draftTone = $('draft-tone');
@@ -642,22 +696,43 @@
   function resetChromeInput() {
     setLoginPending(false);
     text('chrome-input-status', '');
+    $('posted-comment-link').hidden = true;
+  }
+
+  async function watchCommentProgress(progressId, signal) {
+    while (!signal.aborted) {
+      await wait(220);
+      if (signal.aborted) return;
+      try {
+        const response = await fetch(`/api/comment-progress/${progressId}`, {signal});
+        if (!response.ok) continue;
+        const {progress, profile} = await response.json();
+        if (signal.aborted) return;
+        if (progress === 'opening_video') setPhase(0, `${profile} 프로필 여는 중`);
+        if (progress === 'typing') setPhase(1, '댓글 입력 중');
+      } catch {}
+    }
   }
 
   async function runCommentInput(resume) {
     if ($('post').disabled) return;
     testingInput = true;
     text('chrome-input-status', '');
-    setPhase(resume ? 1 : 0, resume ? '로그인 확인 중' : '크롬에서 게시 계정 선택');
+    setPhase(0, resume ? '로그인 확인 중' : '프로필 여는 중');
+    if (!resume) text('chrome-input-status', '크롬에서 게시 계정을 선택해 주세요.');
     updateControls();
+    const progress = new AbortController();
     try {
-      const payload = {video_id:video.video_id, draft:drafts[draftChoice]};
+      const progressId = crypto.randomUUID();
+      void watchCommentProgress(progressId, progress.signal);
+      const payload = {video_id:video.video_id, draft:drafts[draftChoice], progress_id:progressId};
       if (resume) payload.resume = true;
       const response = await fetch('/api/comment-input', {
         method:'POST', headers:{'Content-Type':'application/json'},
         body:JSON.stringify(payload),
       });
       const result = await response.json();
+      progress.abort();
       const entered = response.ok && result.status === 'entered';
       const needsLogin = response.ok && result.status === 'login_opened';
       setLoginPending(needsLogin);
@@ -665,14 +740,18 @@
         await publishComment(result.ticket);
         return;
       }
-      setPhase(-1, needsLogin ? '로그인 연결 대기' : entered ? '초안 입력 완료' : '게시 대기');
+      const inputError = !response.ok || result.status === 'error';
+      setPhase(-1, needsLogin ? '로그인 연결 대기' : entered ? '초안 입력 완료' : inputError ? '댓글 입력 실패' : '게시 대기');
       text('chrome-input-status', entered
         ? `${result.profile} 초안 입력 완료. 앱에서 게시할 계정을 확인할 수 없습니다.`
-        : result.message || result.error || '전용 크롬 창을 확인해 주세요.');
+        : [result.message || result.error || '전용 크롬 창을 확인해 주세요.', result.history_error].filter(Boolean).join(' '));
+      if (inputError) await loadPublications();
     } catch {
-      setPhase(-1, '게시 대기');
+      progress.abort();
+      setPhase(-1, '댓글 입력 실패');
       text('chrome-input-status', '크롬 입력 서버에 연결하지 못했습니다.');
     } finally {
+      progress.abort();
       testingInput = false;
       updateControls();
     }
@@ -681,14 +760,20 @@
   $('choose-other-account').addEventListener('click', () => runCommentInput(false));
 
   async function publishComment(ticket) {
-    setPhase(-1, '유튜브에서 게시 결과 확인 중');
+    setPhase(2, '게시 확인 중');
+    text('chrome-input-status', '유튜브에서 댓글과 링크를 확인하고 있습니다.');
     try {
       const response = await fetch('/api/comment-publish', {
         method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ticket}),
       });
       const result = await response.json();
       const published = response.ok && result.status === 'published';
-      setPhase(-1, published ? '게시 완료' : result.status === 'unknown' ? '게시 여부 확인 필요' : '게시 확인 필요');
+      const rejected = result.status === 'rejected' || (response.status >= 400 && response.status < 500);
+      setPhase(published ? 2 : -1, published ? '게시 완료' : rejected ? '게시 실패' : '게시 여부 확인 필요');
+      if (published) {
+        $('posted-comment-link').href = result.url;
+        $('posted-comment-link').hidden = false;
+      }
       text('chrome-input-status', published ? '유튜브에서 게시된 댓글을 확인했습니다.' : result.error || '유튜브에서 결과를 확인해 주세요.');
     } catch {
       setPhase(-1, '게시 여부 확인 필요');
@@ -700,7 +785,7 @@
 
   function setPhase(index, label) {
     text('post-status', label);
-    document.querySelector('.phases').hidden = index !== 0 && index !== 1;
+    document.querySelector('.phases').hidden = index < 0;
     document.querySelectorAll('.phases li').forEach((item, i) => {
       if (i === index) item.setAttribute('aria-current', 'step');
       else item.removeAttribute('aria-current');
@@ -734,7 +819,36 @@
     if (posted) text('comment-receipt', `모의로 확인한 댓글: ${draft}`);
   }
 
-  function addHistoryRow(values) {
+  function showHistoryDetail(item, status, commentUrl) {
+    text('history-detail-title', item.title);
+    $('history-detail-time').dateTime = item.created;
+    text('history-detail-time', historyDetailDate.format(new Date(item.created)));
+    text('history-detail-profile', item.profile);
+    text('history-detail-status', status);
+    text('history-detail-draft', item.draft);
+    $('history-detail-note').hidden = !item.detail;
+    text('history-detail-note', item.detail || '');
+
+    const link = $('history-detail-link');
+    link.hidden = !commentUrl;
+    if (commentUrl) link.href = commentUrl;
+    else link.removeAttribute('href');
+
+    const capture = $('history-detail-capture');
+    const hasCapture = Boolean(item.has_capture && item.status !== 'published');
+    capture.hidden = !hasCapture;
+    capture.open = hasCapture;
+    if (hasCapture) {
+      $('history-detail-image').src = `/api/publication-capture/${item.id}`;
+    } else {
+      $('history-detail-image').removeAttribute('src');
+    }
+    $('history-detail-no-link').hidden = Boolean(commentUrl || hasCapture);
+    $('history-detail').showModal();
+  }
+
+  function addHistoryRow(item, status) {
+    const values = [historyDate.format(new Date(item.created)), item.title, item.profile, item.draft, status];
     const row = $('history').insertRow(0);
     const headings = row.closest('table').tHead.rows[0].cells;
     values.forEach((value, index) => {
@@ -742,6 +856,43 @@
       cell.dataset.label = headings[index].textContent;
       cell.textContent = value;
     });
+    const commentUrl = item.status === 'published' && typeof item.url === 'string'
+      && item.url.startsWith('https://www.youtube.com/watch?') ? item.url : '';
+    const titleButton = document.createElement('button');
+    titleButton.type = 'button';
+    titleButton.className = 'history-title';
+    titleButton.setAttribute('aria-haspopup', 'dialog');
+    titleButton.textContent = item.title;
+    const open = () => {
+      titleButton.focus({preventScroll:true});
+      showHistoryDetail(item, status, commentUrl);
+    };
+    titleButton.addEventListener('click', open);
+    row.cells[1].replaceChildren(titleButton);
+    row.addEventListener('click', event => {
+      if (!event.target.closest('a, button, details')) open();
+    });
+    const result = row.lastElementChild;
+    if (item.detail) result.append(' · ', item.detail);
+    if (commentUrl) {
+      const link = document.createElement('a');
+      link.href = commentUrl;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = '댓글 열기';
+      result.append(' · ', link);
+    }
+    if (item.has_capture && item.status !== 'published') {
+      const details = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = '실패 화면';
+      const image = document.createElement('img');
+      image.src = `/api/publication-capture/${item.id}`;
+      image.loading = 'lazy';
+      image.alt = '게시를 시도했을 때의 유튜브 화면';
+      details.append(summary, image);
+      result.append(details);
+    }
     $('history-empty').hidden = true;
     $('history-table').hidden = false;
     return row;
@@ -759,28 +910,7 @@
       for (const item of [...items].reverse()) {
         const status = item.status === 'published' ? '게시 완료' : item.status === 'rejected' ? '게시 실패' : '게시 여부 확인 필요';
         if (item.status !== 'rejected') blockedPublications.set(item.video_id, status);
-        const row = addHistoryRow([historyDate.format(new Date(item.created)), item.title, item.profile, item.draft, status]);
-        row.dataset.publication = '';
-        if (item.detail) row.lastElementChild.append(' · ', item.detail);
-        if (item.status === 'published' && item.url.startsWith('https://www.youtube.com/watch?')) {
-          const link = document.createElement('a');
-          link.href = item.url;
-          link.target = '_blank';
-          link.rel = 'noopener noreferrer';
-          link.textContent = '댓글 열기';
-          row.lastElementChild.append(' · ', link);
-        }
-        if (item.has_capture && item.status !== 'published') {
-          const details = document.createElement('details');
-          const summary = document.createElement('summary');
-          summary.textContent = '실패 화면';
-          const image = document.createElement('img');
-          image.src = `/api/publication-capture/${item.id}`;
-          image.loading = 'lazy';
-          image.alt = '게시를 시도했을 때의 유튜브 화면';
-          details.append(summary, image);
-          row.lastElementChild.append(details);
-        }
+        addHistoryRow(item, status).dataset.publication = '';
       }
       updateControls();
     } catch {}
@@ -804,7 +934,7 @@
       typed.appendData(segment);
     }
     postedDrafts.set(video.video_id, draft);
-    addHistoryRow([historyDate.format(new Date()), video.title, '유튜브1', draft, '모의 게시 완료']);
+    addHistoryRow({created:new Date().toISOString(), title:video.title, profile:'유튜브1', draft}, '모의 게시 완료');
     posting = false;
     renderPosting();
     updateControls();

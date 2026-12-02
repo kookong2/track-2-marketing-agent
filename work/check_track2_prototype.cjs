@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
-const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-agent/chrome_comment_input.cjs');
+const { captureFailure, enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-agent/chrome_comment_input.cjs');
 
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
@@ -21,21 +21,32 @@ const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-
     const chromeRequests = [];
     const publishRequests = [];
     const published = [];
-    await page.route('**/api/comment-input', route => {
-      chromeRequests.push(route.request().postDataJSON());
+    let finishTyping, finishPublish, publishReady;
+    const publishing = new Promise(resolve => { publishReady = resolve; });
+    await page.route('**/api/comment-progress/*', route => route.fulfill({json:finishTyping
+      ? {progress:'typing', profile:'유튜브1'} : {}}));
+    await page.route('**/api/comment-input', async route => {
+      const {progress_id, ...input} = route.request().postDataJSON();
+      assert.match(progress_id, /^[0-9a-f-]{36}$/);
+      chromeRequests.push(input);
+      if (chromeRequests.length === 3) await new Promise(resolve => { finishTyping = resolve; });
       return route.fulfill({json:chromeRequests.length === 1
         ? {status:'login_opened', profile:'유튜브1', message:'유튜브1 로그인 창을 열었습니다.'}
         : {status:'entered', profile:'유튜브1', ...(chromeRequests.length > 2 ? {ticket:'test-ticket'} : {})}});
     });
     await page.route('**/api/publications', route => route.fulfill({json:{items:published, count:published.length}}));
-    await page.route('**/api/comment-publish', route => {
+    await page.route('**/api/comment-publish', async route => {
       const request = route.request().postDataJSON();
       assert.deepEqual(request, {ticket:'test-ticket'});
       publishRequests.push(request);
       const {video_id, draft} = chromeRequests.at(-1);
       const url = `https://www.youtube.com/watch?v=${video_id}&lc=fixture-comment`;
+      await new Promise(resolve => {
+        finishPublish = resolve;
+        publishReady();
+      });
       published.push({video_id, draft, url, profile:'유튜브1', title:'요즘 커플 궁합 이야기',
-        status:'published', created:new Date().toISOString()});
+        status:'published', created:'2026-12-02T06:18:24Z'});
       return route.fulfill({json:{status:'published', url}});
     });
     await page.route('**/api/video', route => {
@@ -159,6 +170,15 @@ const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-
     assert.equal(post.x, first.x);
     assert.ok(post.y >= first.y + first.height);
     assert.ok(review.x > first.x);
+    const history = page.locator('.history-panel');
+    await page.waitForFunction(() => document.querySelector('.history-panel').getBoundingClientRect().x ===
+      document.querySelector('.review-grid').getBoundingClientRect().x);
+    const reviewContent = await page.locator('.review-grid').boundingBox();
+    const desktopHistory = await history.boundingBox();
+    assert.equal(desktopHistory.x, reviewContent.x, 'desktop history uses the right column');
+    assert.equal(desktopHistory.width, reviewContent.width);
+    const desktopHistoryGap = desktopHistory.y - (reviewContent.y + reviewContent.height);
+    assert.ok(desktopHistoryGap >= 8 && desktopHistoryGap <= 24, 'history starts just below the review');
     assert.equal(await tone.inputValue({timeout:2000}), 'plain');
     assert.deepEqual(await tone.locator('option').allTextContents(), ['담백한 해요체', '편한 댓글체']);
     assert.ok((await firstThumb.boundingBox()).height < shortThumb.height, 'short desktop windows compact the list after entering review');
@@ -272,13 +292,37 @@ const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-
     assert.equal(await button('댓글 달기').isEnabled(), true);
     assert.equal(await page.locator('#history tr').count(), 1);
     await button('댓글 달기').click();
+    await page.locator('#post-status').filter({hasText:'댓글 입력 중'}).waitFor();
+    assert.equal(await page.locator('.phases [aria-current]').textContent(), '댓글 입력');
+    finishTyping();
+    await page.locator('#post-status').filter({hasText:'게시 확인 중'}).waitFor();
+    await publishing;
+    finishPublish();
     const receipt = page.getByRole('link', {name:'댓글 열기', exact:true});
     assert.equal(await receipt.getAttribute('href'), 'https://www.youtube.com/watch?v=newvid00001&lc=fixture-comment');
+    assert.equal(await page.getByRole('link', {name:'댓글 보기', exact:true}).getAttribute('href'), await receipt.getAttribute('href'));
     assert.equal(await button('게시 진행').count(), 0);
     assert.equal(await page.getByRole('dialog').count(), 0);
     assert.equal(publishRequests.length, 1);
     assert.equal(await page.locator('#daily-count').innerText(), '오늘 1 / 10건');
     await page.waitForFunction(() => document.querySelector('#post').disabled);
+    const publishedRow = page.locator('#history tr[data-publication]').first();
+    await publishedRow.getByRole('cell').first().click();
+    const historyDetail = page.getByRole('dialog', {name:'게시 이력 상세'});
+    await historyDetail.waitFor({timeout:3000});
+    assert.ok(await historyDetail.getByText('요즘 커플 궁합 이야기', {exact:true}).isVisible());
+    assert.match(await historyDetail.locator('time').textContent(), /2026.*오후 3:18:24/);
+    assert.ok(await historyDetail.getByText(chromeRequests.at(-1).draft, {exact:true}).isVisible());
+    assert.ok(await historyDetail.getByText('게시 완료', {exact:true}).isVisible());
+    assert.equal(await historyDetail.getByRole('link', {name:'유튜브 댓글 열기'}).getAttribute('href'),
+      'https://www.youtube.com/watch?v=newvid00001&lc=fixture-comment');
+    await page.keyboard.press('Escape');
+    await historyDetail.waitFor({state:'hidden'});
+    const openHistory = publishedRow.getByRole('button', {name:'요즘 커플 궁합 이야기'});
+    assert.equal(await openHistory.evaluate(el => el === document.activeElement), true);
+    await page.keyboard.press('Enter');
+    await historyDetail.waitFor();
+    await historyDetail.getByRole('button', {name:'닫기'}).click();
     await page.reload();
     await page.getByRole('radio', {name:/최근 연애 고민 상담/}).waitFor();
     await receipt.waitFor();
@@ -316,6 +360,11 @@ const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-
       'https://www.youtube.com/watch?v=direct00001&t=1369s');
     assert.equal(await page.locator('.workspace').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length), 1);
     assert.equal(await page.locator('.workspace > section:visible').count(), 3);
+    const mobileHistory = await history.boundingBox();
+    const mobilePost = await page.locator('#screen-3').boundingBox();
+    assert.ok(mobileHistory.y >= mobilePost.y + mobilePost.height, 'narrow windows keep history below posting');
+    assert.equal(mobileHistory.width, mobilePost.width);
+    assert.equal(await receipt.isVisible(), true, 'publication links survive moving the history panel');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.deepEqual(errors, ['Failed to load resource: the server responded with a status of 400 (Bad Request)']);
     await page.unroute('**/api/drafts');
@@ -333,6 +382,29 @@ const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-
     assert.equal(await button('초안 생성 다시 시도').isVisible(), true);
     assert.equal(await button('댓글 달기').isEnabled(), false);
     assert.equal(await page.locator('#draft-panel').isVisible(), false);
+    await page.setViewportSize({width:1320,height:700});
+    published.push(...Array.from({length:24}, (_, index) => ({
+      id:index + 2, video_id:`history${String(index).padStart(4, '0')}`, title:`이력 테스트 영상 ${index + 1}`,
+      profile:'유튜브1', draft:'영상 속 고민에 대한 검토용 댓글입니다.', status:'rejected',
+      created:'2026-12-01T06:00:00Z', detail:'게시 결과를 확인할 수 없습니다.', url:'', has_capture:index === 0,
+    })));
+    await page.route('**/api/publication-capture/2', route => route.fulfill({path:'outputs/track-2-prototype/wireframe-thumbnail.png'}));
+    await page.reload();
+    const listScroll = page.getByRole('region', {name:'게시 이력 목록'});
+    await listScroll.getByRole('row').nth(25).waitFor();
+    assert.equal(await listScroll.evaluate(el => el.scrollHeight > el.clientHeight), true);
+    assert.equal(await listScroll.evaluate(el => getComputedStyle(el).overscrollBehaviorY), 'contain');
+    await page.evaluate(() => { document.body.style.minHeight = '160vh'; });
+    await listScroll.hover();
+    const dashboardScroll = await page.evaluate(() => window.scrollY);
+    await page.mouse.wheel(0, 500);
+    await page.waitForFunction(() => document.querySelector('#history-table').scrollTop > 0);
+    assert.equal(await page.evaluate(() => window.scrollY), dashboardScroll, 'scrolling history leaves the dashboard in place');
+    await listScroll.getByRole('button', {name:'이력 테스트 영상 1', exact:true}).click();
+    const failureImage = historyDetail.getByRole('img', {name:'실패가 발생한 크롬 화면'});
+    assert.equal(await failureImage.getAttribute('src'), '/api/publication-capture/2');
+    assert.ok(await failureImage.evaluate(async img => { await img.decode(); return img.naturalWidth > 0; }));
+    await historyDetail.getByRole('button', {name:'닫기'}).click();
     const picker = await browser.newPage();
     const firstChoice = chooseProfile(picker);
     await picker.getByRole('button', {name:/유튜브1/}).click();
@@ -370,10 +442,24 @@ const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-
     assert.equal((await enterDraft(composer, testVideoId, chosen, 0)).status, 'login_required');
     await masthead.evaluate((node, html) => {node.innerHTML = html;}, signedInHeader);
     const editor = composer.locator('#contenteditable-root');
-    assert.deepEqual(await enterDraft(composer, testVideoId, chosen, 0), {status:'entered'});
+    let typingStarted = 0;
+    assert.deepEqual(await enterDraft(composer, testVideoId, chosen, 0, '유튜브1', () => { typingStarted++; }), {status:'entered'});
+    assert.equal(typingStarted, 1);
     assert.equal(await editor.innerText(), chosen);
     assert.deepEqual(await enterDraft(composer, testVideoId, chosen, 0), {status:'entered'});
     assert.match((await enterDraft(composer, testVideoId, `${chosen} 변경`, 0)).error, /작성 중인 내용/);
+    assert.ok(Buffer.from(await captureFailure(composer, testVideoId), 'base64').subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')));
+    assert.equal(await captureFailure(composer, 'newvid00001'), undefined);
+    const commentHeader = composer.locator('ytd-comments-header-renderer');
+    await commentHeader.evaluate(header => {
+      header.hidden = true;
+      const warning = document.createElement('ytd-message-renderer');
+      warning.style.display = 'block';
+      warning.textContent = '댓글이 사용 중지되었습니다.';
+      header.after(warning);
+    });
+    assert.ok(await captureFailure(composer, testVideoId), 'captures the disabled-comment message without an editor');
+    await commentHeader.evaluate(header => { header.nextElementSibling.remove(); header.hidden = false; });
     assert.equal(await editor.innerText(), chosen);
     assert.equal(await composer.locator('body').getAttribute('data-published'), null);
     assert.equal((await publishDraft(composer, testVideoId, chosen, 'https://yt3.ggpht.com/other-avatar')).status, 'rejected');

@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "outputs" / "track-
 from draft_generator import VideoEvidenceCache, draft_options, generate_drafts
 from gemini_api import GeminiError
 from youtube_discovery import (MAX_TRANSCRIPT, VIDEO_ID, VIDEOS, VideoDiscovery,
-                               YouTubeError, lookup_video, parse_transcript)
+                               YouTubeError, lookup_video, parse_transcript, popular_comments)
 
 
 discovery = VideoDiscovery()
@@ -123,7 +123,8 @@ def dispatch(request):
         if video.get("needs_transcript") and captions:
             video = {**video, "captions": captions}
         video_evidence = bool(video.get("needs_transcript") and captions is None)
-        result = generate_drafts(video, video_evidence=video_evidence, tone=tone, start_seconds=start,
+        material = {**video, "comments": popular_comments(video_id)}
+        result = generate_drafts(material, video_evidence=video_evidence, tone=tone, start_seconds=start,
                                  evidence_cache=video_evidence_cache)
         if cacheable and video_evidence and result["status"] == "ready":
             remember_analysis(cache_key, result)

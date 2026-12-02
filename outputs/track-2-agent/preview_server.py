@@ -22,7 +22,7 @@ from demo_service import DemoClient, DemoError
 from draft_generator import VideoEvidenceCache, draft_options, generate_drafts
 from gemini_api import GeminiError
 from youtube_discovery import (KST, MAX_TRANSCRIPT, VIDEO_ID, VIDEOS, VideoDiscovery, YouTubeError,
-                               lookup_video, parse_transcript, video_id_from_url)
+                               lookup_video, parse_transcript, popular_comments, video_id_from_url)
 
 
 HERE = Path(__file__).resolve().parent
@@ -30,6 +30,19 @@ PROTOTYPE = HERE.parent / "track-2-prototype"
 MAX_SEEN_VIDEOS = 1000
 DAILY_PUBLICATION_LIMIT = 10
 MAX_CAPTURE = 1024 * 1024
+PROGRESS_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+def take_capture(result):
+    encoded = result.pop("capture", None)
+    if isinstance(encoded, str) and len(encoded) <= (MAX_CAPTURE + 2) // 3 * 4:
+        try:
+            png = b64decode(encoded, validate=True)
+            if len(png) <= MAX_CAPTURE and png.startswith(b"\x89PNG\r\n\x1a\n"):
+                return png
+        except (ValueError, Base64Error):
+            pass
+    return None
 
 
 def seed_card(video):
@@ -93,6 +106,18 @@ class PublicationHistory:
             if capture:
                 db.execute("INSERT INTO publication_captures VALUES (?, ?)", (row_id, capture))
 
+    def record_input_failure(self, entry, error, capture):
+        now = datetime.now(KST)
+        with closing(sqlite3.connect(self.path)) as db, db:
+            row_id = db.execute(
+                """INSERT INTO publications (video_id, title, profile, draft, created, day, status, detail)
+                   VALUES (?, ?, ?, ?, ?, ?, 'rejected', ?)""",
+                (entry["video_id"], entry["title"], entry["profile"], entry["draft"], now.isoformat(),
+                 now.date().isoformat(), f"크롬 입력 단계 · {error}"),
+            ).lastrowid
+            if capture:
+                db.execute("INSERT INTO publication_captures VALUES (?, ?)", (row_id, capture))
+
     def recent(self):
         with closing(sqlite3.connect(self.path)) as db:
             db.row_factory = sqlite3.Row
@@ -128,13 +153,18 @@ class PreviewHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         capture_id = re.fullmatch(r"/api/publication-capture/([0-9]{1,15})", self.path)
-        if self.path == "/api/publications" or capture_id:
+        progress_id = self.path.removeprefix("/api/comment-progress/")
+        is_progress = PROGRESS_ID.fullmatch(progress_id)
+        if self.path == "/api/publications" or capture_id or is_progress:
             if not re.fullmatch(r"(127\.0\.0\.1|localhost):\d+", self.headers.get("Host", "")):
                 self.send_json(403, {"error": "로컬 미리보기에서 요청해 주세요."})
                 return
             history = self.server.publications
             try:
-                if capture_id:
+                if is_progress:
+                    current = self.server.comment_progress
+                    self.send_json(200, current[1] if current and current[0] == progress_id else {})
+                elif capture_id:
                     capture = history.capture(int(capture_id.group(1))) if history else None
                     if capture:
                         self.send_response(200)
@@ -193,9 +223,13 @@ class PreviewHandler(SimpleHTTPRequestHandler):
     def enter_comment_draft(self, request):
         video_id, draft = request.get("video_id"), request.get("draft")
         resume = request.get("resume", False)
-        if (set(request) - {"video_id", "draft", "resume"} or not isinstance(video_id, str)
+        progress_id = request.get("progress_id")
+        if (set(request) - {"video_id", "draft", "resume", "progress_id"} or not isinstance(video_id, str)
                 or not VIDEO_ID.fullmatch(video_id) or not isinstance(draft, str) or type(resume) is not bool):
             self.send_json(400, {"error": "영상을 불러와 생성된 초안을 선택해 주세요."})
+            return
+        if "progress_id" in request and (not isinstance(progress_id, str) or not PROGRESS_ID.fullmatch(progress_id)):
+            self.send_json(400, {"error": "올바른 댓글 진행 식별자가 필요합니다."})
             return
         with self.server.draft_lock:
             exists = any(cached_id == video_id and draft in result["drafts"]
@@ -205,14 +239,30 @@ class PreviewHandler(SimpleHTTPRequestHandler):
             return
         with self.server.publish_lock:
             self.server.prepared_publication = None
-            result = self.server.chrome_input.enter(video_id, draft, resume)
+            def on_progress(change):
+                if change.get("progress") in ("opening_video", "typing") and change.get("profile") in ("유튜브1", "유튜브2", "유튜브3"):
+                    self.server.comment_progress = (progress_id, {"progress": change["progress"], "profile": change["profile"]})
+
+            try:
+                if progress_id:
+                    result = self.server.chrome_input.enter(video_id, draft, resume, on_progress=on_progress)
+                else:
+                    result = self.server.chrome_input.enter(video_id, draft, resume)
+            finally:
+                current = self.server.comment_progress
+                self.server.comment_progress = None
+            capture = take_capture(result)
+            video = VIDEOS.get(video_id) or self.server.discovered.get(video_id) or {}
+            profile = result.get("profile") or (current[1]["profile"] if current else "선택 전")
+            entry = {"video_id": video_id, "profile": profile, "draft": draft, "title": video.get("title", video_id)}
+            if result.get("status") == "error" and self.server.publications:
+                try:
+                    self.server.publications.record_input_failure(entry, result["error"], capture)
+                except sqlite3.Error:
+                    result["history_error"] = "실패 이력을 저장하지 못했습니다."
             if result.get("status") == "entered" and result.pop("publish_ready", False) and self.server.publications:
-                video = VIDEOS.get(video_id) or self.server.discovered.get(video_id) or {}
                 ticket = token_urlsafe(24)
-                self.server.prepared_publication = {
-                    "ticket": ticket, "video_id": video_id, "profile": result["profile"],
-                    "draft": draft, "title": video.get("title", video_id),
-                }
+                self.server.prepared_publication = {**entry, "ticket": ticket}
                 result["ticket"] = ticket
             self.send_json(200, result)
 
@@ -237,15 +287,7 @@ class PreviewHandler(SimpleHTTPRequestHandler):
                 return
             self.server.prepared_publication = None
             result = self.server.chrome_input.publish(entry["video_id"], entry["draft"])
-            encoded_capture = result.pop("capture", None)
-            capture = None
-            if isinstance(encoded_capture, str) and len(encoded_capture) <= (MAX_CAPTURE + 2) // 3 * 4:
-                try:
-                    png = b64decode(encoded_capture, validate=True)
-                    if len(png) <= MAX_CAPTURE and png.startswith(b"\x89PNG\r\n\x1a\n"):
-                        capture = png
-                except (ValueError, Base64Error):
-                    pass
+            capture = take_capture(result)
             if result.get("status") == "published":
                 try:
                     url = urlsplit(result.get("url", "") if isinstance(result.get("url"), str) else "")
@@ -372,7 +414,8 @@ class PreviewHandler(SimpleHTTPRequestHandler):
                             data["start_seconds"] = start
                         result = self.server.demo.request("drafts", video_id=video_id, refresh=request["refresh"], tone=tone, **data)
                     else:
-                        result = generate_drafts(video, video_evidence=video_evidence, tone=tone, start_seconds=start,
+                        material = {**video, "comments": popular_comments(video_id)}
+                        result = generate_drafts(material, video_evidence=video_evidence, tone=tone, start_seconds=start,
                                                  evidence_cache=self.server.video_evidence_cache)
                     if result["status"] == "ready":
                         self.server.drafts[cache_key] = result
@@ -390,6 +433,7 @@ class PreviewServer(ThreadingHTTPServer):
         self.discovery = VideoDiscovery()
         self.draft_lock = Lock()
         self.publish_lock = Lock()
+        self.comment_progress = None
         self.prepared_publication = None
         self.chrome_input = ChromeCommentInput()
         self.demo = DemoClient(demo_url) if demo_url else None

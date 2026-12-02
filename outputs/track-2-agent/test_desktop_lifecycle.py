@@ -6,15 +6,32 @@ from base64 import b64encode
 from pathlib import Path
 from queue import Queue
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Event, Thread
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from chrome_comment_input import ChromeCommentInput
 from preview_server import PROTOTYPE, PreviewServer, PublicationHistory
 
 
 class DesktopLifecycleTests(unittest.TestCase):
+    def test_chrome_input_waits_for_result_after_progress_messages(self):
+        driver = ChromeCommentInput()
+        driver.responses = Queue()
+        changes = [
+            {"progress": "opening_video", "profile": "유튜브1"},
+            {"progress": "typing", "profile": "유튜브1"},
+        ]
+        result = {"status": "entered", "profile": "유튜브1"}
+        for message in [*changes, result]:
+            driver.responses.put(message)
+        received = []
+        with patch.object(driver, "process") as process:
+            process.poll.return_value = None
+            self.assertEqual(driver.enter("newvid00001", "검토를 마친 초안", on_progress=received.append), result)
+        self.assertEqual(received, changes)
+
     def test_publish_history_reserves_once_and_keeps_unknown_attempts_across_restarts(self):
         with TemporaryDirectory() as data:
             path = Path(data) / "history.sqlite3"
@@ -112,6 +129,65 @@ class DesktopLifecycleTests(unittest.TestCase):
                     finally:
                         server.shutdown()
                         thread.join()
+
+    def test_input_failure_keeps_progress_and_saved_screen_without_using_publication_limit(self):
+        video_id, draft = "newvid00001", "확인된 초안"
+        progress_id = "468502e2-f936-49bb-8913-a75df6bcf4f1"
+        png = (PROTOTYPE / "wireframe-thumbnail.png").read_bytes()
+        typed, release = Event(), Event()
+        error = "입력 중 영상이나 입력란이 바뀌어 중단했습니다."
+        results = Queue()
+
+        def enter(_video_id, _draft, _resume, *, on_progress):
+            on_progress({"progress": "typing", "profile": "유튜브2"})
+            typed.set()
+            release.wait(5)
+            return {"status": "error", "profile": "유튜브2", "error": error, "capture": b64encode(png).decode()}
+
+        with TemporaryDirectory() as data, PreviewServer(0, recommendation_history=Path(data) / "history.sqlite3") as server:
+            server.drafts[(video_id,)] = {"drafts": [draft]}
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            origin = f"http://127.0.0.1:{server.server_port}"
+            request = Request(origin + "/api/comment-input",
+                              data=json.dumps({"video_id": video_id, "draft": draft, "progress_id": progress_id}).encode(),
+                              headers={"Origin": origin, "Content-Type": "application/json"})
+
+            def request_input():
+                try:
+                    with urlopen(request, timeout=5) as response:
+                        results.put(json.load(response))
+                except HTTPError as api_error:
+                    results.put(api_error.code)
+
+            with patch.object(server.chrome_input, "enter", side_effect=enter), patch.object(server.chrome_input, "publish") as publish:
+                pending = Thread(target=request_input, daemon=True)
+                pending.start()
+                try:
+                    self.assertTrue(typed.wait(2), "Chrome input can report progress before the HTTP request finishes")
+                    with urlopen(f"{origin}/api/comment-progress/{progress_id}", timeout=5) as response:
+                        self.assertEqual(json.load(response), {"progress": "typing", "profile": "유튜브2"})
+                    release.set()
+                    result = results.get(timeout=5)
+                    self.assertEqual(result["status"], "error")
+                    self.assertNotIn("capture", result)
+                    with urlopen(f"{origin}/api/comment-progress/{progress_id}", timeout=5) as response:
+                        self.assertEqual(json.load(response), {})
+                    publish.assert_not_called()
+                    self.assertEqual(server.publications.today_count(), 0)
+                    record, = server.publications.recent()
+                    self.assertEqual(record["status"], "rejected")
+                    self.assertEqual(record["profile"], "유튜브2")
+                    self.assertIn(error, record["detail"])
+                    self.assertEqual(server.publications.capture(record["id"]), png)
+                    self.assertIsInstance(server.publications.reserve({
+                        "video_id": video_id, "title": "재시도", "profile": "유튜브2", "draft": draft,
+                    }), int)
+                finally:
+                    release.set()
+                    pending.join()
+                    server.shutdown()
+                    thread.join()
 
     def test_recommendation_list_returns_three_unseen_videos_and_tracks_each_one(self):
         videos = [{"video_id": f"newvid0000{i}"} for i in range(1, 5)]

@@ -190,6 +190,44 @@ class DraftGeneratorTests(unittest.TestCase):
         self.assertEqual(generate_drafts(dict(MATERIAL, captions=[]), lambda *_: response)["drafts"], [])
         self.assertEqual(generate_drafts(MATERIAL, lambda *_, **__: dict(response, drafts=["짧은 문장"]))["drafts"], [])
 
+    def test_drafts_with_copied_viewer_wording_are_filtered(self):
+        from draft_generator import generate_drafts
+
+        original = "결혼 얘기 꺼낸 뒤 먼저 웃다가 갑자기 시선을 피하는 장면이 아직도 마음에 걸려요."
+        exact = "붉은실 운명원 생각났어요. " + original
+        near = "결혼 얘기를 꺼낸 뒤 먼저 웃고 나서 갑자기 시선을 피하는 장면이 아직 마음에 걸림. 붉은실 운명원도 떠오르네요."
+        response = dict(READY, drafts=[exact, near, READY["draft"]])
+        result = generate_drafts(dict(MATERIAL, comments=[original]), lambda *_: response)
+        self.assertEqual(result["drafts"], ["00:42 " + READY["draft"]])
+        self.assertEqual(result["evidence"]["source"], "caption")
+
+    def test_audio_path_checks_rewrite_against_comments_without_resending_them(self):
+        from draft_generator import VideoEvidenceCache, generate_drafts
+
+        comment = "결혼 얘기 꺼낸 뒤 먼저 웃다가 갑자기 시선을 피하는 장면이 아직도 마음에 걸려요."
+        copied = comment + " 붉은실 운명원도 떠오르네요."
+        calls = []
+        cache = VideoEvidenceCache()
+        video = dict(MATERIAL, video_id="newvid00001", captions=[], duration_seconds=200, comments=[comment])
+
+        def generate(_prompt, material, _schema, **options):
+            calls.append(material)
+            if "video_clip" in options:
+                return dict(READY, drafts=[copied])
+            if "video_url" in options:
+                return {"candidate_seconds": [61]}
+            return {"drafts": [READY["draft"] if len(calls) == 5 else copied]}
+
+        result = generate_drafts(video, generate, video_evidence=True, evidence_cache=cache)
+        self.assertEqual(result["drafts"], [])
+        self.assertNotIn("comments", calls[0], "timing evidence is located without viewer comments")
+        self.assertEqual(calls[1]["comments"], [comment])
+        self.assertNotIn("comments", calls[2], "rewrite relies on the verified scene")
+        result = generate_drafts(video, generate, video_evidence=True, evidence_cache=cache)
+        self.assertEqual(result["drafts"], ["00:55 " + READY["draft"]])
+        self.assertEqual(calls[3]["comments"], [comment])
+        self.assertNotIn("comments", calls[4], "cached evidence also gets a rewrite without comments")
+
     def test_casual_tone_reuses_the_requested_video_clip(self):
         from draft_generator import generate_drafts
 
@@ -287,7 +325,12 @@ class DraftGeneratorTests(unittest.TestCase):
                     self.assertEqual(request(video_id="unknown")[0], 400)
                     self.assertEqual(request()[0], 503)
                     send.assert_not_called()
-                with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), \
+                comment = "답을 기다리는 마음을 두 사람이 각각 어떻게 표현하는지가 인상적이었어요."
+                comment_payload = {"items": [{"snippet": {"topLevelComment": {"snippet": {
+                    "textDisplay": comment, "likeCount": 21,
+                }}}}]}
+                with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key", "YOUTUBE_API_KEY": "test-key"}), \
+                        patch("youtube_discovery.youtube_json", return_value=comment_payload) as comments, \
                         patch("gemini_api.urlopen", side_effect=lambda *_args, **_kw: gemini_response(result)) as send:
                     status, first = request()
                     self.assertEqual(status, 200)
@@ -297,8 +340,10 @@ class DraftGeneratorTests(unittest.TestCase):
                     self.assertTrue(first["drafts"][0].startswith("01:03 "))
                     self.assertEqual(request(), (200, first))
                     send.assert_called_once()
+                    comments.assert_called_once()
                     payload = json.loads(send.call_args.args[0].data)
                     material = json.loads(payload["contents"][0]["parts"][0]["text"])
+                    self.assertEqual(material["comments"], [comment])
                     self.assertEqual(material["captions"][1]["start_seconds"], 63)
                     self.assertIn("Should I keep waiting?", material["captions"][1]["text"])
                     self.assertEqual(request(refresh=True)[0], 200)

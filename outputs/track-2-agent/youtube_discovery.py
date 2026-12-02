@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Lock
@@ -28,6 +29,10 @@ MUSIC_TITLE = re.compile(
 )
 MUSIC_CREDIT = re.compile(r"^\s*Provided to YouTube by\b", re.IGNORECASE | re.MULTILINE)
 HASHTAG = re.compile(r"#[\w-]+")
+COMMENT_CONTACT = re.compile(
+    r"@|(?:[a-z0-9-]+\.)+[a-z]{2,63}\b|https?\s*[:：]|\d(?:[\s().+\-]*\d){6,}|"
+    r"(?:실명|본명|전화번호|주민등록번호|집\s*주소|카톡\s*아이디|이메일)\s*[:：]", re.IGNORECASE
+)
 CUE = re.compile(r"^((?:\d{1,2}:)?\d{1,3}:[0-5]\d)(?:\s+(.*))?$")
 VIDEO_DURATION = re.compile(r"P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?")
 KST = timezone(timedelta(hours=9))
@@ -68,6 +73,35 @@ def youtube_json(resource, params, key):
         raise YouTubeError(f"유튜브 검색에 실패했습니다(HTTP {error.code}). API 키, 서비스 설정과 할당량을 확인해 주세요.") from None
     except (URLError, TimeoutError, ValueError):
         raise YouTubeError("유튜브 검색 응답을 가져오지 못했습니다. 잠시 뒤 다시 시도해 주세요.") from None
+
+
+def popular_comments(video_id):
+    try:
+        page = youtube_json("commentThreads", {
+            "part": "snippet", "videoId": video_id, "order": "relevance", "maxResults": 15,
+            "textFormat": "plainText", "fields": "items(snippet/topLevelComment/snippet(textDisplay,likeCount))",
+        }, get_youtube_key())
+    except YouTubeError:
+        return []
+    if not isinstance(page, dict) or not isinstance(items := page.get("items"), list):
+        return []
+
+    ranked = []
+    for thread in items:
+        try:
+            snippet = thread["snippet"]["topLevelComment"]["snippet"]
+            text = snippet["textDisplay"]
+        except (KeyError, TypeError):
+            continue
+        if not isinstance(text, str):
+            continue
+        text = " ".join(text.split())
+        if not 8 <= len(text) <= 300 or COMMENT_CONTACT.search(unicodedata.normalize("NFKC", text)):
+            continue
+        likes = snippet.get("likeCount")
+        ranked.append((likes if type(likes) is int else 0, text))
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    return list(dict.fromkeys(text for _, text in ranked))[:5]
 
 
 def video_id_from_url(url):

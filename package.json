@@ -1,6 +1,6 @@
 {
   "name": "track-2-marketing-agent",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "private": true,
   "dependencies": {
     "playwright": "1.65.1"

@@ -156,7 +156,23 @@ async function publishDraft(page, videoId, draft, account) {
   return { status: 'unknown', error: '실제 게시를 확인하지 못했습니다. 유튜브에서 댓글이 보이는지 확인해 주세요.' };
 }
 
-async function enterDraft(page, videoId, draft, typingDelay = 32, profileLabel = '유튜브1') {
+async function captureFailure(page, videoId) {
+  if (!page || page.isClosed() || !isVideo(page, videoId)) return;
+  for (const selector of [
+    'ytd-comments:visible ytd-comments-header-renderer:visible',
+    'ytd-comments:visible ytd-message-renderer:visible',
+    '#player:visible, ytd-player-error-message-renderer:visible',
+  ]) {
+    const region = page.locator(selector).first();
+    if (!await region.isVisible().catch(() => false)) continue;
+    const image = await region.screenshot({ type: 'png', timeout: 2500, scale: 'css' }).catch(() => null);
+    if (image && image.length <= 1024 * 1024 && !page.isClosed() && isVideo(page, videoId)) {
+      return image.toString('base64');
+    }
+  }
+}
+
+async function enterDraft(page, videoId, draft, typingDelay = 32, profileLabel = '유튜브1', onTyping = () => {}) {
   if (!isVideo(page, videoId)) return failure('선택한 영상 페이지인지 확인할 수 없습니다.');
 
   const account = page.locator('ytd-masthead #avatar-btn').first();
@@ -172,6 +188,7 @@ async function enterDraft(page, videoId, draft, typingDelay = 32, profileLabel =
   const comments = page.locator('ytd-comments:visible').first();
   const placeholder = comments.locator('#simplebox-placeholder, #placeholder-area').filter({ visible: true }).first();
   const editor = commentEditor(comments);
+  let typing = false;
   try {
     if (!await editor.isVisible()) {
       await comments.evaluate(element => element.scrollIntoView({ block: 'start' }), undefined, { timeout: 8000 });
@@ -185,6 +202,8 @@ async function enterDraft(page, videoId, draft, typingDelay = 32, profileLabel =
     if (existing === draft) return { status: 'entered' };
     if (existing) return failure('댓글 입력란에 작성 중인 내용이 있습니다. 열린 창에서 먼저 확인해 주세요.');
     await editor.focus();
+    typing = true;
+    onTyping();
     for (const { segment } of new Intl.Segmenter('ko', { granularity: 'grapheme' }).segment(draft)) {
       if (!isVideo(page, videoId) || !await editor.evaluate(element => document.activeElement === element, undefined, { timeout: 1000 })) {
         return failure('입력 중 영상이나 입력란이 바뀌어 중단했습니다.');
@@ -196,7 +215,8 @@ async function enterDraft(page, videoId, draft, typingDelay = 32, profileLabel =
       ? { status: 'entered' }
       : failure('입력란의 내용이 초안과 다릅니다. 열린 크롬 창을 확인해 주세요.');
   } catch {
-    return failure('이 영상의 댓글 입력란을 열지 못했습니다. 댓글 사용 가능 여부를 확인해 주세요.');
+    return failure(typing ? '댓글을 입력하는 중에 크롬에서 입력란을 확인할 수 없게 되었습니다.'
+      : '이 영상의 댓글 입력란을 열지 못했습니다. 댓글 사용 가능 여부를 확인해 주세요.');
   }
 }
 
@@ -226,10 +246,12 @@ async function run() {
     stopping = true;
     void closeBrowsers();
   });
+  const respond = result => process.stdout.write(`${JSON.stringify(result)}\n`);
   for await (const line of lines) {
-    let result;
+    let result, failedPage, videoId, label;
     try {
-      const { video_id: videoId, draft, resume = false, publish = false } = JSON.parse(line);
+      const { video_id, draft, resume = false, publish = false } = JSON.parse(line);
+      videoId = video_id;
       if (typeof videoId !== 'string' || !/^[A-Za-z0-9_-]{11}$/.test(videoId)
           || typeof draft !== 'string' || !draft.trim() || /[\r\n]/.test(draft) || Array.from(draft).length > 120
           || typeof resume !== 'boolean' || typeof publish !== 'boolean') {
@@ -239,15 +261,11 @@ async function run() {
           result = rejectPublication('게시할 초안을 크롬에 다시 입력해 주세요.');
         } else {
           const { page, account } = pendingPost;
+          failedPage = page;
           pendingPost = undefined;
           result = await publishDraft(page, videoId, draft, account);
           if (result.status === 'published' && page.isClosed() && !page.context().pages().length) {
             await page.context().close().catch(() => {});
-          }
-          if (result.status !== 'published' && !page.isClosed() && isVideo(page, videoId)) {
-            const image = await page.locator('ytd-comments:visible').first().locator('ytd-comments-header-renderer').first()
-              .screenshot({ type: 'png', timeout: 2500 }).catch(() => null);
-            if (image && image.length <= 1024 * 1024) result.capture = image.toString('base64');
           }
         }
       } else if (resume && (pendingLogin?.videoId !== videoId || pendingLogin?.draft !== draft)) {
@@ -274,7 +292,8 @@ async function run() {
         if (!profile) {
           result = { status: 'canceled', message: '계정 선택을 취소했습니다. 다시 열려면 댓글 달기를 눌러 주세요.' };
         } else {
-          const label = profiles.get(profile);
+          label = profiles.get(profile);
+          respond({ progress: 'opening_video', profile: label });
           const directory = join(chromeRoot, profile);
           if (loginRunning(profile) || !existsSync(join(directory, 'Local State'))) {
             result = await requestLogin(profile, directory, videoId, draft);
@@ -291,13 +310,15 @@ async function run() {
             if (stopping) break;
             page ??= context.pages().find(candidate => managedPages.has(candidate) && isVideo(candidate, videoId))
               ?? await context.newPage();
+            failedPage = page;
             managedPages.add(page);
             const shown = await showChromeWindow(page);
             if (!isVideo(page, videoId)) {
               await page.goto(`https://www.youtube.com/watch?v=${videoId}&hl=ko`, { waitUntil: 'domcontentloaded', timeout: 15000 });
             }
             if (!shown) await showChromeWindow(page);
-            result = { ...await enterDraft(page, videoId, draft, 32, label), profile: label };
+            const notifyTyping = () => respond({ progress: 'typing', profile: label });
+            result = { ...await enterDraft(page, videoId, draft, 32, label, notifyTyping), profile: label };
             if (result.status === 'login_required') {
               if (context.pages().some(candidate => !managedPages.has(candidate))) {
                 result = failure(`${label}의 크롬 창을 닫은 뒤 댓글 달기를 다시 눌러 로그인해 주세요.`);
@@ -313,6 +334,8 @@ async function run() {
                 if (account) {
                   pendingPost = { page, videoId, draft, account };
                   result.publish_ready = true;
+                } else {
+                  result = failure('초안을 입력했지만 게시할 계정을 확인할 수 없습니다. 열린 크롬 창을 확인해 주세요.');
                 }
               }
             }
@@ -326,11 +349,16 @@ async function run() {
       if (error.code === 'CHROME_NOT_FOUND') result = failure(error.message);
     }
     if (stopping) break;
-    process.stdout.write(`${JSON.stringify(result)}\n`);
+    if (['error', 'rejected', 'unknown'].includes(result.status)) {
+      if (label) result.profile = label;
+      const capture = await captureFailure(failedPage, videoId);
+      if (capture) result.capture = capture;
+    }
+    respond(result);
   }
   await closeBrowsers();
 }
 
 if (require.main === module) run().catch(() => { process.exitCode = 1; });
 
-module.exports = { chooseProfile, enterDraft, publishDraft, showChromeWindow };
+module.exports = { captureFailure, chooseProfile, enterDraft, publishDraft, showChromeWindow };

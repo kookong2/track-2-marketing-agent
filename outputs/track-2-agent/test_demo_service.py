@@ -15,14 +15,47 @@ DEMO_ENV = {"TRACK2_DEMO_ENABLED": "1", "YOUTUBE_API_KEY": "mock", "GEMINI_API_K
 
 
 class DemoServiceTests(unittest.TestCase):
+    def setUp(self):
+        network = patch("youtube_discovery.youtube_json", return_value={"items": []})
+        self.youtube = network.start()
+        self.addCleanup(network.stop)
+
     @patch("api.demo.generate_drafts")
     def test_demo_generates_from_a_server_known_video(self, generate):
+        def thread(text, likes):
+            return {"snippet": {"topLevelComment": {"snippet": {
+                "textDisplay": text, "likeCount": likes, "authorDisplayName": "작성자",
+            }}}}
+
+        first = "결혼 얘기가 나오니 대화 분위기가 달라져서 기억에 남네요."
+        second = "두 사람이 기다림을 다르게 생각하던 장면이 인상적이었어요."
+        self.youtube.return_value = {"items": [
+            thread(second, 5), thread("연락은 test@example.test로 주세요.", 200),
+            thread(first, 80), thread("010-1234-5678에 연락해 주세요.", 30), thread(first, 12),
+            thread("＠viewer 님 결혼 얘기가 정말 기억에 남아요.", 40),
+        ]}
         generate.return_value = {"status": "ready", "drafts": ["검토용 초안"]}
         with patch.dict(os.environ, DEMO_ENV):
             status, result = dispatch({"operation": "drafts", "video_id": "_Y2_l5AIMTE"})
         self.assertEqual(status, 200)
         self.assertEqual(result["status"], "ready")
         self.assertEqual(generate.call_args.args[0]["video_id"], "_Y2_l5AIMTE")
+        self.assertEqual(generate.call_args.args[0]["comments"], [first, second])
+        resource, query, _key = self.youtube.call_args.args
+        self.assertEqual((resource, query["videoId"], query["order"], query["textFormat"]),
+                         ("commentThreads", "_Y2_l5AIMTE", "relevance", "plainText"))
+        self.assertNotIn("author", query["fields"])
+
+    @patch("api.demo.generate_drafts", return_value={"status": "ready", "drafts": ["검토용 초안"]})
+    def test_demo_still_generates_when_comments_cannot_be_loaded(self, generate):
+        from youtube_discovery import YouTubeError
+
+        self.youtube.side_effect = YouTubeError("할당량 초과")
+        with patch.dict(os.environ, DEMO_ENV):
+            status, result = dispatch({"operation": "drafts", "video_id": "_Y2_l5AIMTE"})
+        self.assertEqual(status, 200)
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(generate.call_args.args[0]["comments"], [])
 
     @patch("api.demo.lookup_video", return_value={"video_id": "newvid00001", "needs_transcript": True})
     @patch("api.demo.generate_drafts")

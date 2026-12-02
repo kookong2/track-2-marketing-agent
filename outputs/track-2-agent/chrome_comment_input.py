@@ -66,13 +66,13 @@ class ChromeCommentInput:
         self.process = None
         self.lock = Lock()
 
-    def enter(self, video_id, draft, resume=False):
-        return self.request(video_id, draft, resume=resume)
+    def enter(self, video_id, draft, resume=False, *, on_progress=None):
+        return self.request(video_id, draft, resume=resume, on_progress=on_progress)
 
     def publish(self, video_id, draft):
         return self.request(video_id, draft, publish=True)
 
-    def request(self, video_id, draft, *, resume=False, publish=False):
+    def request(self, video_id, draft, *, resume=False, publish=False, on_progress=None):
         if not self.lock.acquire(blocking=False):
             return {"status": "rejected" if publish else "error", "error": "다른 초안을 처리 중입니다. 완료 후 다시 시도해 주세요."}
         try:
@@ -83,7 +83,13 @@ class ChromeCommentInput:
             self.process.stdin.write(json.dumps({"video_id": video_id, "draft": draft,
                                                  "resume": resume, "publish": publish}) + "\n")
             self.process.stdin.flush()
-            return self.responses.get(timeout=35 if publish else 190)
+            deadline = monotonic() + (42 if publish else 190)
+            while True:
+                response = self.responses.get(timeout=max(0, deadline - monotonic()))
+                if "progress" not in response:
+                    return response
+                if on_progress:
+                    on_progress(response)
         except FileNotFoundError:
             return {"status": "error", "error": "크롬 입력 테스트에 필요한 Node.js를 찾지 못했습니다."}
         except (Empty, OSError, ValueError):
