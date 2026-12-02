@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
-const { enterDraft, chooseProfile } = require('../outputs/track-2-agent/chrome_comment_input.cjs');
+const { enterDraft, chooseProfile, publishDraft } = require('../outputs/track-2-agent/chrome_comment_input.cjs');
 
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
@@ -19,11 +19,24 @@ const { enterDraft, chooseProfile } = require('../outputs/track-2-agent/chrome_c
     await page.route('https://i.ytimg.com/**', route => route.fulfill({path:'outputs/track-2-prototype/wireframe-thumbnail.png'}));
     const requests = [];
     const chromeRequests = [];
+    const publishRequests = [];
+    const published = [];
     await page.route('**/api/comment-input', route => {
       chromeRequests.push(route.request().postDataJSON());
       return route.fulfill({json:chromeRequests.length === 1
         ? {status:'login_opened', profile:'유튜브1', message:'유튜브1 로그인 창을 열었습니다.'}
-        : {status:'entered', profile:'유튜브1'}});
+        : {status:'entered', profile:'유튜브1', ticket:'test-ticket'}});
+    });
+    await page.route('**/api/publications', route => route.fulfill({json:{items:published, count:published.length}}));
+    await page.route('**/api/comment-publish', route => {
+      const request = route.request().postDataJSON();
+      assert.deepEqual(request, {ticket:'test-ticket'});
+      publishRequests.push(request);
+      const {video_id, draft} = chromeRequests.at(-1);
+      const url = `https://www.youtube.com/watch?v=${video_id}&lc=fixture-comment`;
+      published.push({video_id, draft, url, profile:'유튜브1', title:'요즘 커플 궁합 이야기',
+        status:'published', created:new Date().toISOString()});
+      return route.fulfill({json:{status:'published', url}});
     });
     await page.route('**/api/video', route => {
       const {url} = route.request().postDataJSON();
@@ -185,6 +198,12 @@ const { enterDraft, chooseProfile } = require('../outputs/track-2-agent/chrome_c
     await button('로그인 후 계속').click();
     await page.getByText('유튜브1 초안 입력 완료. 크롬에서 내용을 확인해 주세요.', {exact:true}).waitFor();
     assert.deepEqual(chromeRequests[1], {...chromeRequests[0], resume:true});
+    await button('게시 진행').click();
+    assert.equal(await page.getByRole('dialog', {name:'유튜브 댓글 게시 확인'}).isVisible(), true);
+    assert.equal(await page.locator('#confirm-draft').innerText(), chosen);
+    await page.getByRole('dialog').getByRole('button', {name:'취소',exact:true}).click();
+    assert.equal(await page.getByRole('dialog').isVisible(), false);
+    assert.equal(publishRequests.length, 0);
     assert.equal(await page.locator('#history tr').count(), 0);
     await button('모의 게시').click();
     assert.equal(await page.locator('.phases').isVisible(), true);
@@ -234,8 +253,19 @@ const { enterDraft, chooseProfile } = require('../outputs/track-2-agent/chrome_c
     assert.equal(await page.locator('#watch-original').getAttribute('href'), 'https://www.youtube.com/watch?v=newvid00001&t=1369s');
     assert.equal(await button('댓글 달기').isEnabled(), true);
     assert.equal(await page.locator('#history tr').count(), 1);
+    await button('댓글 달기').click();
+    await button('게시 진행').click();
+    assert.equal(await page.locator('#confirm-video').innerText(), '요즘 커플 궁합 이야기');
+    assert.match(await page.locator('#confirm-profile').innerText(), /유튜브1/);
+    await button('게시 확인').click();
+    const receipt = page.getByRole('link', {name:'댓글 열기', exact:true});
+    assert.equal(await receipt.getAttribute('href'), 'https://www.youtube.com/watch?v=newvid00001&lc=fixture-comment');
+    assert.equal(publishRequests.length, 1);
+    assert.equal(await page.locator('#daily-count').innerText(), '오늘 1 / 10건');
+    await page.waitForFunction(() => document.querySelector('#post').disabled);
     await page.reload();
     await page.getByRole('radio', {name:/최근 연애 고민 상담/}).waitFor();
+    await receipt.waitFor();
     assert.equal(await tone.inputValue(), 'casual');
     assert.ok(searches.at(-1).seen.includes('newvid00001'), 'seen videos survive refresh');
     await button('새 영상 추천').click();
@@ -296,12 +326,19 @@ const { enterDraft, chooseProfile } = require('../outputs/track-2-agent/chrome_c
     const testVideoUrl = `https://www.youtube.com/watch?v=${testVideoId}`;
     await composer.route('https://www.youtube.com/**', route => route.fulfill({
       contentType:'text/html',
-      body:`<ytd-masthead><button id="avatar-btn">테스트 계정</button></ytd-masthead>
+      body:`<ytd-masthead><button id="avatar-btn"><img src="https://yt3.ggpht.com/test-avatar=s88">테스트 계정</button></ytd-masthead>
         <div style="height:1500px">추천 영상</div>
         <ytd-comments style="display:block"><ytd-comments-header-renderer>
           <button id="simplebox-placeholder" onclick="this.hidden=true;document.querySelector('#contenteditable-root').hidden=false">댓글 추가</button>
           <div id="contenteditable-root" contenteditable="plaintext-only" aria-label="댓글 추가..." hidden></div>
-          <button id="submit-button" onclick="document.body.dataset.published='true'">게시</button>
+          <button id="submit-button" onclick="
+            document.body.dataset.published='true';
+            const draft=document.querySelector('#contenteditable-root').textContent;
+            const thread=document.createElement('ytd-comment-thread-renderer');
+            thread.innerHTML='<ytd-comment-view-model><a id=&quot;author-thumbnail&quot;><img src=&quot;https://yt3.ggpht.com/test-avatar=s48&quot;></a><a href=&quot;/watch?v=_Y2_l5AIMTE&amp;lc=fixture-comment&quot;>방금</a><span id=&quot;content-text&quot;></span></ytd-comment-view-model>';
+            thread.querySelector('#content-text').textContent=draft;
+            document.querySelector('ytd-comments').append(thread);
+          ">게시</button>
         </ytd-comments-header-renderer></ytd-comments>`,
     }));
     await composer.goto(testVideoUrl);
@@ -312,9 +349,13 @@ const { enterDraft, chooseProfile } = require('../outputs/track-2-agent/chrome_c
     assert.match((await enterDraft(composer, testVideoId, `${chosen} 변경`, 0)).error, /작성 중인 내용/);
     assert.equal(await editor.innerText(), chosen);
     assert.equal(await composer.locator('body').getAttribute('data-published'), null);
+    assert.equal((await publishDraft(composer, testVideoId, chosen, 'https://yt3.ggpht.com/other-avatar')).status, 'rejected');
+    assert.equal(await composer.locator('body').getAttribute('data-published'), null);
+    assert.deepEqual(await publishDraft(composer, testVideoId, chosen, 'https://yt3.ggpht.com/test-avatar'),
+      {status:'published', url:'https://www.youtube.com/watch?v=_Y2_l5AIMTE&lc=fixture-comment'});
     await composer.locator('ytd-masthead').evaluate(node => {node.innerHTML = '<a href="https://accounts.google.com/">로그인</a>';});
     assert.equal((await enterDraft(composer, testVideoId, chosen, 0)).status, 'login_required');
-    console.log('PASS: video and draft flow, isolated composer typing, profile selection, login feedback, and mock history');
+    console.log('PASS: draft workflow, isolated Chrome profile and composer, cancel/confirm, and verified publication history');
   } finally {
     await browser.close();
   }

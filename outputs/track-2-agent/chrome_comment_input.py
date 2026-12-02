@@ -12,14 +12,23 @@ class ChromeCommentInput:
         self.lock = Lock()
 
     def enter(self, video_id, draft, resume=False):
+        return self.request(video_id, draft, resume=resume)
+
+    def publish(self, video_id, draft):
+        return self.request(video_id, draft, publish=True)
+
+    def request(self, video_id, draft, *, resume=False, publish=False):
         if not self.lock.acquire(blocking=False):
-            return {"status": "error", "error": "다른 초안을 입력 중입니다. 완료 후 다시 시도해 주세요."}
+            return {"status": "rejected" if publish else "error", "error": "다른 초안을 처리 중입니다. 완료 후 다시 시도해 주세요."}
         try:
             if self.process is None or self.process.poll() is not None:
+                if publish:
+                    return {"status": "rejected", "error": "크롬에서 초안을 다시 입력해 주세요."}
                 self.start()
-            self.process.stdin.write(json.dumps({"video_id": video_id, "draft": draft, "resume": resume}) + "\n")
+            self.process.stdin.write(json.dumps({"video_id": video_id, "draft": draft,
+                                                 "resume": resume, "publish": publish}) + "\n")
             self.process.stdin.flush()
-            return self.responses.get(timeout=190)
+            return self.responses.get(timeout=35 if publish else 190)
         except FileNotFoundError:
             return {"status": "error", "error": "크롬 입력 테스트에 필요한 Node.js를 찾지 못했습니다."}
         except (Empty, OSError, ValueError):

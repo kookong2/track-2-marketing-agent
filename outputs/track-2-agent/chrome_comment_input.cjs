@@ -7,6 +7,7 @@ const { setTimeout: wait } = require('node:timers/promises');
 const { pathToFileURL } = require('node:url');
 
 const failure = error => ({ status: 'error', error });
+const rejectPublication = error => ({ status: 'rejected', error });
 const profiles = new Map([['youtube1', '유튜브1'], ['youtube2', '유튜브2'], ['youtube3', '유튜브3']]);
 const pickerUrl = pathToFileURL(join(__dirname, '..', 'track-2-prototype', 'chrome-account.html')).href;
 
@@ -42,6 +43,72 @@ function isVideo(page, videoId) {
   return url.origin === 'https://www.youtube.com' && url.pathname === '/watch' && url.searchParams.get('v') === videoId;
 }
 
+function commentEditor(comments) {
+  return comments.locator([
+    'ytd-comments-header-renderer #contenteditable-root',
+    'ytd-comment-simplebox-renderer #contenteditable-root',
+    '#contenteditable-root[aria-label^="댓글 추가"]',
+    '#contenteditable-root[aria-label^="Add a comment"]',
+  ].join(', ')).filter({ visible: true }).first();
+}
+
+async function accountImage(page) {
+  const image = await page.locator('ytd-masthead #avatar-btn img').first()
+    .getAttribute('src', { timeout: 2000 }).catch(() => null);
+  return image?.split(/[=?]/)[0];
+}
+
+function ownCommentLink({ videoId, draft, account }) {
+  const clean = text => text.replace(/\s+/g, ' ').trim();
+  for (const thread of document.querySelectorAll('ytd-comment-thread-renderer')) {
+    const comment = thread.querySelector('ytd-comment-view-model, ytd-comment-renderer');
+    const content = comment?.querySelector('#content-text');
+    const avatar = comment?.querySelector('#author-thumbnail img');
+    if (!content || !avatar || clean(content.innerText) !== clean(draft) || avatar.src.split(/[=?]/)[0] !== account) continue;
+    for (const link of comment.querySelectorAll('a[href*="lc="]')) {
+      const url = new URL(link.href);
+      if (url.origin === 'https://www.youtube.com' && url.pathname === '/watch'
+          && url.searchParams.get('v') === videoId && url.searchParams.get('lc')) return url.href;
+    }
+  }
+  return null;
+}
+
+async function publishDraft(page, videoId, draft, account) {
+  if (!account || page.isClosed() || !isVideo(page, videoId) || await accountImage(page) !== account) {
+    return rejectPublication('입력한 영상이나 로그인 계정이 바뀌었습니다. 초안을 다시 입력해 주세요.');
+  }
+  const match = { videoId, draft, account };
+  let sent = false;
+  try {
+    const existing = await page.evaluate(ownCommentLink, match);
+    if (existing) return { status: 'published', url: existing };
+    const comments = page.locator('ytd-comments:visible').first();
+    const editor = commentEditor(comments);
+    const submit = comments.locator('ytd-comments-header-renderer button#submit-button, ytd-comments-header-renderer #submit-button button')
+      .filter({ visible: true }).first();
+    if (!await editor.isVisible() || (await editor.innerText()).trim() !== draft
+        || !await submit.isVisible() || !await submit.isEnabled()) {
+      return rejectPublication('댓글 입력란이나 게시 버튼을 확인할 수 없습니다. 크롬에서 초안을 확인해 주세요.');
+    }
+    if (!isVideo(page, videoId) || await accountImage(page) !== account) {
+      return rejectPublication('입력한 영상이나 로그인 계정이 바뀌었습니다. 초안을 다시 입력해 주세요.');
+    }
+    if (!isVideo(page, videoId) || (await editor.innerText({ timeout: 1000 })).trim() !== draft) {
+      return rejectPublication('댓글 입력 내용이 바뀌었습니다. 초안을 다시 입력해 주세요.');
+    }
+    sent = true;
+    await submit.click({ timeout: 4000 });
+    const comment = await page.waitForFunction(ownCommentLink, match, { timeout: 12000 });
+    return { status: 'published', url: await comment.jsonValue() };
+  } catch {
+    if (sent) {
+      return { status: 'unknown', error: '실제 게시를 확인하지 못했습니다. 유튜브에서 댓글이 보이는지 확인해 주세요.' };
+    }
+    return rejectPublication('게시 전에 댓글 창을 확인하지 못했습니다.');
+  }
+}
+
 async function enterDraft(page, videoId, draft, typingDelay = 32, profileLabel = '유튜브1') {
   if (!isVideo(page, videoId)) return failure('선택한 영상 페이지인지 확인할 수 없습니다.');
 
@@ -57,12 +124,7 @@ async function enterDraft(page, videoId, draft, typingDelay = 32, profileLabel =
 
   const comments = page.locator('ytd-comments:visible').first();
   const placeholder = comments.locator('#simplebox-placeholder, #placeholder-area').filter({ visible: true }).first();
-  const editor = comments.locator([
-    'ytd-comments-header-renderer #contenteditable-root',
-    'ytd-comment-simplebox-renderer #contenteditable-root',
-    '#contenteditable-root[aria-label^="댓글 추가"]',
-    '#contenteditable-root[aria-label^="Add a comment"]',
-  ].join(', ')).filter({ visible: true }).first();
+  const editor = commentEditor(comments);
   try {
     if (!await editor.isVisible()) {
       await comments.evaluate(element => element.scrollIntoView({ block: 'start' }), undefined, { timeout: 8000 });
@@ -97,6 +159,7 @@ async function run() {
   const contexts = new Map();
   const loginWindows = new Map();
   let pendingLogin;
+  let pendingPost;
   let picker;
   let stopping = false;
   const closeBrowsers = () => Promise.allSettled([picker?.close(), ...Array.from(contexts.values(), context => context.close())]);
@@ -118,14 +181,28 @@ async function run() {
   for await (const line of lines) {
     let result;
     try {
-      const { video_id: videoId, draft, resume = false } = JSON.parse(line);
+      const { video_id: videoId, draft, resume = false, publish = false } = JSON.parse(line);
       if (typeof videoId !== 'string' || !/^[A-Za-z0-9_-]{11}$/.test(videoId)
           || typeof draft !== 'string' || !draft.trim() || /[\r\n]/.test(draft) || Array.from(draft).length > 120
-          || typeof resume !== 'boolean') {
+          || typeof resume !== 'boolean' || typeof publish !== 'boolean') {
         result = failure('올바른 영상과 댓글 초안이 필요합니다.');
+      } else if (publish) {
+        if (pendingPost?.videoId !== videoId || pendingPost?.draft !== draft) {
+          result = rejectPublication('게시할 초안을 크롬에 다시 입력해 주세요.');
+        } else {
+          const { page, account } = pendingPost;
+          pendingPost = undefined;
+          result = await publishDraft(page, videoId, draft, account);
+          if (result.status !== 'published' && !page.isClosed() && isVideo(page, videoId)) {
+            const image = await page.locator('ytd-comments:visible').first().locator('ytd-comments-header-renderer').first()
+              .screenshot({ type: 'png', timeout: 2500 }).catch(() => null);
+            if (image && image.length <= 1024 * 1024) result.capture = image.toString('base64');
+          }
+        }
       } else if (resume && (pendingLogin?.videoId !== videoId || pendingLogin?.draft !== draft)) {
         result = failure('진행 중인 로그인 연결이 없습니다. 댓글 달기에서 계정을 다시 골라 주세요.');
       } else {
+        pendingPost = undefined;
         const { chromium } = require('playwright');
         const options = { channel: 'chrome', headless: false, chromiumSandbox: true, timeout: 15000 };
         let profile = pendingLogin?.profile;
@@ -171,6 +248,13 @@ async function run() {
               result = await requestLogin(profile, directory, videoId, draft);
             } else {
               pendingLogin = undefined;
+              if (result.status === 'entered') {
+                const account = await accountImage(page);
+                if (account) {
+                  pendingPost = { page, videoId, draft, account };
+                  result.publish_ready = true;
+                }
+              }
             }
           }
         }
@@ -189,4 +273,4 @@ async function run() {
 
 if (require.main === module) run().catch(() => { process.exitCode = 1; });
 
-module.exports = { chooseProfile, enterDraft };
+module.exports = { chooseProfile, enterDraft, publishDraft };

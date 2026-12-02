@@ -5,24 +5,31 @@ import re
 import sqlite3
 import sys
 import webbrowser
+from base64 import b64decode
+from binascii import Error as Base64Error
 from contextlib import closing
+from datetime import datetime
 from getpass import getpass
 from hashlib import sha256
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from secrets import token_urlsafe
 from threading import Lock, Thread
+from urllib.parse import parse_qs, urlsplit
 
 from chrome_comment_input import ChromeCommentInput
 from demo_service import DemoClient, DemoError
 from draft_generator import draft_options, generate_drafts
 from gemini_api import GeminiError
-from youtube_discovery import (MAX_TRANSCRIPT, VIDEO_ID, VIDEOS, VideoDiscovery, YouTubeError,
+from youtube_discovery import (KST, MAX_TRANSCRIPT, VIDEO_ID, VIDEOS, VideoDiscovery, YouTubeError,
                                lookup_video, parse_transcript, video_id_from_url)
 
 
 HERE = Path(__file__).resolve().parent
 PROTOTYPE = HERE.parent / "track-2-prototype"
 MAX_SEEN_VIDEOS = 1000
+DAILY_PUBLICATION_LIMIT = 10
+MAX_CAPTURE = 1024 * 1024
 
 
 def seed_card(video):
@@ -50,6 +57,62 @@ class RecommendationHistory:
             return db.execute("INSERT OR IGNORE INTO seen_videos (video_id) VALUES (?)", (video_id,)).rowcount == 1
 
 
+class PublicationHistory:
+    def __init__(self, path):
+        self.path = path
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("""CREATE TABLE IF NOT EXISTS publications (
+                id INTEGER PRIMARY KEY, video_id TEXT NOT NULL, title TEXT NOT NULL,
+                profile TEXT NOT NULL, draft TEXT NOT NULL, created TEXT NOT NULL,
+                day TEXT NOT NULL, status TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
+                url TEXT NOT NULL DEFAULT ''
+            )""")
+            db.execute("CREATE TABLE IF NOT EXISTS publication_captures (publication_id INTEGER PRIMARY KEY, png BLOB NOT NULL)")
+
+    def reserve(self, entry):
+        now = datetime.now(KST)
+        day = now.date().isoformat()
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM publications WHERE video_id = ? AND status != 'rejected'",
+                          (entry["video_id"],)).fetchone():
+                raise ValueError("이 영상의 게시 기록이 이미 있습니다. 유튜브에서 댓글을 확인해 주세요.")
+            used = db.execute("SELECT COUNT(*) FROM publications WHERE day = ? AND status != 'rejected'", (day,)).fetchone()[0]
+            if used >= DAILY_PUBLICATION_LIMIT:
+                raise ValueError("오늘 게시 한도 10건에 도달했습니다.")
+            return db.execute(
+                """INSERT INTO publications (video_id, title, profile, draft, created, day, status)
+                   VALUES (?, ?, ?, ?, ?, ?, 'unknown')""",
+                (entry["video_id"], entry["title"], entry["profile"], entry["draft"], now.isoformat(), day),
+            ).lastrowid
+
+    def finish(self, row_id, result, capture=None):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("UPDATE publications SET status = ?, detail = ?, url = ? WHERE id = ?",
+                       (result["status"], result.get("error", ""), result.get("url", ""), row_id))
+            if capture:
+                db.execute("INSERT INTO publication_captures VALUES (?, ?)", (row_id, capture))
+
+    def recent(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            db.row_factory = sqlite3.Row
+            rows = db.execute("""SELECT id, video_id, title, profile, draft, created, status, detail, url,
+                                 EXISTS(SELECT 1 FROM publication_captures WHERE publication_id = id) AS has_capture
+                                 FROM publications ORDER BY id DESC LIMIT 100""").fetchall()
+        return [dict(row) for row in rows]
+
+    def capture(self, row_id):
+        with closing(sqlite3.connect(self.path)) as db:
+            row = db.execute("SELECT png FROM publication_captures WHERE publication_id = ?", (row_id,)).fetchone()
+            return row[0] if row else None
+
+    def today_count(self):
+        day = datetime.now(KST).date().isoformat()
+        with closing(sqlite3.connect(self.path)) as db:
+            return db.execute("SELECT COUNT(*) FROM publications WHERE day = ? AND status != 'rejected'",
+                              (day,)).fetchone()[0]
+
+
 class PreviewHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(PROTOTYPE), **kwargs)
@@ -64,12 +127,37 @@ class PreviewHandler(SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        capture_id = re.fullmatch(r"/api/publication-capture/([0-9]{1,15})", self.path)
+        if self.path == "/api/publications" or capture_id:
+            if not re.fullmatch(r"(127\.0\.0\.1|localhost):\d+", self.headers.get("Host", "")):
+                self.send_json(403, {"error": "로컬 미리보기에서 요청해 주세요."})
+                return
+            history = self.server.publications
+            try:
+                if capture_id:
+                    capture = history.capture(int(capture_id.group(1))) if history else None
+                    if capture:
+                        self.send_response(200)
+                        self.send_header("Content-Type", "image/png")
+                        self.send_header("Content-Length", str(len(capture)))
+                        self.send_header("Cache-Control", "no-store")
+                        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+                        self.end_headers()
+                        self.wfile.write(capture)
+                    else:
+                        self.send_json(404, {"error": "저장된 실패 화면이 없습니다."})
+                else:
+                    self.send_json(200, {"items": history.recent() if history else [],
+                                         "count": history.today_count() if history else 0})
+            except sqlite3.Error:
+                self.send_json(503, {"error": "게시 이력을 읽지 못했습니다."})
+            return
         if self.path != "/api/videos":
             return super().do_GET()
         self.send_json(200, [seed_card(video) for video in VIDEOS.values()])
 
     def do_POST(self):
-        if self.path not in ("/api/drafts", "/api/recommend", "/api/video", "/api/comment-input"):
+        if self.path not in ("/api/drafts", "/api/recommend", "/api/video", "/api/comment-input", "/api/comment-publish"):
             self.send_json(404, {"error": "지원하지 않는 주소입니다."})
             return
         host = self.headers.get("Host", "")
@@ -97,6 +185,8 @@ class PreviewHandler(SimpleHTTPRequestHandler):
             self.import_video(request)
         elif self.path == "/api/comment-input":
             self.enter_comment_draft(request)
+        elif self.path == "/api/comment-publish":
+            self.publish_comment(request)
         else:
             self.create_drafts(request)
 
@@ -113,7 +203,66 @@ class PreviewHandler(SimpleHTTPRequestHandler):
         if not exists:
             self.send_json(400, {"error": "이 영상의 초안을 새로 생성한 뒤 다시 시도해 주세요."})
             return
-        self.send_json(200, self.server.chrome_input.enter(video_id, draft, resume))
+        with self.server.publish_lock:
+            self.server.prepared_publication = None
+            result = self.server.chrome_input.enter(video_id, draft, resume)
+            if result.get("status") == "entered" and result.pop("publish_ready", False) and self.server.publications:
+                video = VIDEOS.get(video_id) or self.server.discovered.get(video_id) or {}
+                ticket = token_urlsafe(24)
+                self.server.prepared_publication = {
+                    "ticket": ticket, "video_id": video_id, "profile": result["profile"],
+                    "draft": draft, "title": video.get("title", video_id),
+                }
+                result["ticket"] = ticket
+            self.send_json(200, result)
+
+    def publish_comment(self, request):
+        ticket = request.get("ticket")
+        if set(request) != {"ticket"} or not isinstance(ticket, str) or not self.server.publications:
+            self.send_json(400, {"error": "게시할 초안의 확인 정보가 없습니다."})
+            return
+        history = self.server.publications
+        with self.server.publish_lock:
+            entry = self.server.prepared_publication
+            if not entry or ticket != entry["ticket"]:
+                self.send_json(409, {"error": "게시할 초안을 크롬에 다시 입력해 주세요."})
+                return
+            try:
+                row_id = history.reserve(entry)
+            except ValueError as error:
+                self.send_json(409, {"error": str(error)})
+                return
+            except sqlite3.Error:
+                self.send_json(503, {"error": "게시 이력을 저장하지 못했습니다. 잠시 뒤 시도해 주세요."})
+                return
+            self.server.prepared_publication = None
+            result = self.server.chrome_input.publish(entry["video_id"], entry["draft"])
+            encoded_capture = result.pop("capture", None)
+            capture = None
+            if isinstance(encoded_capture, str) and len(encoded_capture) <= (MAX_CAPTURE + 2) // 3 * 4:
+                try:
+                    png = b64decode(encoded_capture, validate=True)
+                    if len(png) <= MAX_CAPTURE and png.startswith(b"\x89PNG\r\n\x1a\n"):
+                        capture = png
+                except (ValueError, Base64Error):
+                    pass
+            if result.get("status") == "published":
+                try:
+                    url = urlsplit(result.get("url", "") if isinstance(result.get("url"), str) else "")
+                except ValueError:
+                    url = urlsplit("")
+                query = parse_qs(url.query)
+                if (url.scheme != "https" or url.netloc != "www.youtube.com" or url.path != "/watch"
+                        or query.get("v") != [entry["video_id"]] or not query.get("lc")):
+                    result = {}
+            if result.get("status") not in ("published", "rejected", "unknown"):
+                result = {"status": "unknown", "error": "게시 결과를 확인하지 못했습니다. 유튜브에서 먼저 확인해 주세요."}
+            try:
+                history.finish(row_id, result, capture if result["status"] != "published" else None)
+            except sqlite3.Error:
+                self.send_json(503, {"error": "게시 이력을 갱신하지 못했습니다. 유튜브에서 결과를 확인해 주세요."})
+                return
+            self.send_json(200, result)
 
     def import_video(self, request):
         try:
@@ -225,9 +374,12 @@ class PreviewServer(ThreadingHTTPServer):
         self.discovered = {}
         self.discovery = VideoDiscovery()
         self.draft_lock = Lock()
+        self.publish_lock = Lock()
+        self.prepared_publication = None
         self.chrome_input = ChromeCommentInput()
         self.demo = DemoClient(demo_url) if demo_url else None
         self.recommendation_history = RecommendationHistory(recommendation_history) if recommendation_history else None
+        self.publications = PublicationHistory(recommendation_history) if recommendation_history else None
         super().__init__(("127.0.0.1", port), PreviewHandler)
 
     def find_recommendation(self, seen):
