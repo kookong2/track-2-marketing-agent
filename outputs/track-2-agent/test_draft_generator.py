@@ -194,17 +194,28 @@ class DraftGeneratorTests(unittest.TestCase):
         from draft_generator import generate_drafts
 
         video = dict(MATERIAL, video_id="mk5P0OuN4bM", captions=[], duration_seconds=2382)
-        draft = "결혼 얘기 나오니까 웃음으로 넘기는 장면 너무 현실 같네요 ㅋㅋ 붉은실 운명원 궁합도 좀 궁금해져요."
+        draft = "결혼 얘기 나오자마자 웃는 거 너무 현실인데 ㅋㅋ 붉은실 운명원에선 저런 속도 차이도 보나."
+        stiff = "상대와 속도를 맞추는 과정이 중요해요 ㅠㅠ 붉은실 운명원 궁합 풀이를 보면 더 잘 이해할 것 같아요."
+        too_long = "결혼 얘기 나오자마자 웃는 거" + " 너무 현실인데" * 7 + " ㅋㅋ 붉은실 운명원에선 저런 속도 차이도 보나."
+        self.assertTrue(80 < len(too_long) <= 110)
 
         def generate(prompt, _media, _schema, *, video_url, video_clip):
             self.assertIn("편한 댓글체", prompt)
             self.assertIn("ㅠㅠ", prompt)
+            self.assertNotIn("질문형만 물음표", prompt)
             self.assertEqual(video_clip, (61, 81))
-            return dict(READY, drafts=[draft])
+            return dict(READY, drafts=[stiff, too_long, draft])
 
         result = generate_drafts(video, generate, video_evidence=True, tone="casual", start_seconds=61)
         self.assertEqual(result["evidence"]["start_seconds"], 61)
         self.assertEqual(result["drafts"], ["01:01 " + draft])
+
+    def test_casual_caption_draft_does_not_require_laughter_or_crying_markers(self):
+        from draft_generator import generate_drafts
+
+        draft = "행복한데 굳이 결혼해야 하냐는 말 현실적이네. 붉은실 운명원에선 이런 온도차도 보나."
+        result = generate_drafts(MATERIAL, lambda *_: dict(READY, drafts=[draft]), tone="casual")
+        self.assertEqual(result["drafts"], ["00:42 " + draft])
 
     def test_explicit_tone_restricts_caption_regeneration_to_the_current_time(self):
         from draft_generator import generate_drafts
