@@ -194,9 +194,9 @@ class DraftGeneratorTests(unittest.TestCase):
         from draft_generator import generate_drafts
 
         video = dict(MATERIAL, video_id="mk5P0OuN4bM", captions=[], duration_seconds=2382)
-        draft = "결혼 얘기 나오자마자 웃는 거 너무 현실인데 ㅋㅋ 붉은실 운명원에선 저런 속도 차이도 보나."
+        draft = "결혼 얘기 나오자마자 웃는 거 너무 현실인데 ㅋㅋ 붉은실 운명원에선 저런 속도 차이도 궁합으로 보나."
         stiff = "상대와 속도를 맞추는 과정이 중요해요 ㅠㅠ 붉은실 운명원 궁합 풀이를 보면 더 잘 이해할 것 같아요."
-        too_long = "결혼 얘기 나오자마자 웃는 거" + " 너무 현실인데" * 7 + " ㅋㅋ 붉은실 운명원에선 저런 속도 차이도 보나."
+        too_long = "결혼 얘기 나오자마자 웃는 거" + " 너무 현실인데" * 6 + " ㅋㅋ 붉은실 운명원에선 저런 속도 차이도 궁합으로 보나."
         self.assertTrue(80 < len(too_long) <= 110)
 
         def generate(prompt, _media, _schema, *, video_url, video_clip):
@@ -213,9 +213,24 @@ class DraftGeneratorTests(unittest.TestCase):
     def test_casual_caption_draft_does_not_require_laughter_or_crying_markers(self):
         from draft_generator import generate_drafts
 
-        draft = "행복한데 굳이 결혼해야 하냐는 말 현실적이네. 붉은실 운명원에선 이런 온도차도 보나."
+        draft = "행복한데 굳이 결혼해야 하냐는 말 현실적이네. 붉은실 운명원에선 이런 온도차도 궁합으로 보나."
         result = generate_drafts(MATERIAL, lambda *_: dict(READY, drafts=[draft]), tone="casual")
         self.assertEqual(result["drafts"], ["00:42 " + draft])
+
+    def test_casual_draft_rejects_unrelated_claim_about_feelings(self):
+        from draft_generator import generate_drafts
+
+        video = dict(MATERIAL, video_id="TxCZbyHABR8", captions=[], duration_seconds=888)
+        generic = "부끄러워서 코 가리는 거 봐 ㅋㅋ 붉은실 운명원에서도 이런 설렘을 알려주나"
+        loose = "빨개진 코 가리는데 예쁘다고 해 주잖아. 붉은실 운명원에선 저런 다정한 말도 눈여겨보나"
+        connected = "코 빨갛다고 놀려놓고 바로 예쁘대 ㅋㅋ 붉은실 운명원에선 저런 장난이 통하는 것도 궁합으로 보나"
+
+        def generate(_prompt, _media, _schema, *, video_url, video_clip):
+            self.assertEqual(video_clip, (832, 852))
+            return dict(READY, evidence={"quote": "아 이런 거 보지 마"}, drafts=[generic, loose, connected])
+
+        result = generate_drafts(video, generate, video_evidence=True, tone="casual", start_seconds=832)
+        self.assertEqual(result["drafts"], ["13:52 " + connected])
 
     def test_explicit_tone_restricts_caption_regeneration_to_the_current_time(self):
         from draft_generator import generate_drafts
