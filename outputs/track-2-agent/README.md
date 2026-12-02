@@ -16,7 +16,7 @@ python -B .\preview_server.py --port 4188
 
 추천 목록 밖의 영상은 **유튜브 링크로 불러오기**에 주소를 입력합니다. 한국에서 재생할 수 있는 공개 영상이라면 업로드 날짜에 관계없이 불러올 수 있으며, 일반 영상·Shorts·공유 링크를 지원합니다.
 
-추천을 선택하거나 링크로 영상을 불러오면 Gemini가 공개 영상의 발화를 바탕으로 한국어 초안을 최대 3개 작성합니다. **영상 발화 자동 분석**의 근거 시점은 YouTube가 알려준 영상 길이 안에서만 표시합니다. 해당 시점의 실제 발언은 영상을 재생해 확인할 수 있습니다. YouTube의 원본 자막 다운로드 API는 영상 편집 권한이 필요합니다. [Gemini 영상 분석](https://aistudio.google.com/docs/video-understanding#youtube) · [YouTube 자막 API](https://developers.google.com/youtube/data/reference/rest/v3/captions/download)
+추천을 선택하거나 링크로 영상을 불러오면 Gemini가 공개 영상의 발화를 바탕으로 한국어 초안을 최대 3개 작성합니다. 재생 링크와 댓글 앞 시간은 근거 발언이 선택한 영상의 시간 표시가 있는 자막에서 확인된 경우에만 표시합니다. YouTube의 원본 자막 다운로드 API는 영상 편집 권한이 필요합니다. [Gemini 영상 분석](https://aistudio.google.com/docs/video-understanding#youtube) · [YouTube 자막 API](https://developers.google.com/youtube/data/reference/rest/v3/captions/download)
 
 자동 분석에 실패하면 자막 입력란이 열립니다. 초안이 생성된 뒤에도 **자막 직접 입력**으로 유튜브의 **스크립트 표시**에서 가져온 자막을 입력할 수 있습니다. 서버는 자동 분석과 직접 입력의 성공 결과를 각각 재사용하며, **초안 다시 생성**을 누르면 현재 방식으로 새로 호출합니다. **댓글 달기**는 모의로 동작합니다. [유튜브 스크립트 보기](https://support.google.com/youtube/answer/15930243?hl=ko)
 

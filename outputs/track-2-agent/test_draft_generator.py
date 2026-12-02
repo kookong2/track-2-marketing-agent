@@ -236,10 +236,10 @@ class DraftGeneratorTests(unittest.TestCase):
                     status, draft = request(video_id=found["video_id"])
                     self.assertEqual(status, 200)
                     self.assertEqual(draft["evidence"], {
-                        "source": "video_speech", "quote": "Should I keep waiting?", "start_seconds": 61,
-                        "quote_ko": "계속 기다려야 할까요?", "timestamp": "01:01",
+                        "source": "video_speech", "quote": "Should I keep waiting?", "start_seconds": None,
+                        "quote_ko": "계속 기다려야 할까요?",
                     })
-                    self.assertTrue(draft["drafts"][0].startswith("01:01 "))
+                    self.assertEqual(draft["drafts"], result["drafts"])
                     self.assertEqual(request(video_id=found["video_id"]), (200, draft))
                     send.assert_called_once()
                     parts = json.loads(send.call_args.args[0].data)["contents"][0]["parts"]
@@ -266,47 +266,42 @@ class DraftGeneratorTests(unittest.TestCase):
                 server.shutdown()
                 thread.join(timeout=3)
 
-    def test_automatic_drafts_require_a_timed_video_quote(self):
+    def test_automatic_drafts_require_a_video_quote(self):
         from draft_generator import generate_drafts
 
         video = dict(MATERIAL, video_id="newvid00001", captions=[], duration_seconds=2382)
-        for evidence in ({"quote": "대화가 어렵네요."}, {"quote": "", "start_seconds": 0},
-                         {"quote": "대화가 어렵네요.", "start_seconds": -1},
-                         {"quote": "대화가 어렵네요.", "start_seconds": False}):
+        for evidence in (None, {"quote": ""}, {"quote": "말" * 241}):
             with self.subTest(evidence=evidence):
                 result = generate_drafts(video, lambda *_args, **_kw:
                                          dict(READY, evidence=evidence, drafts=[READY["draft"]]), video_evidence=True)
                 self.assertEqual(result["status"], "needs_review")
                 self.assertEqual(result["drafts"], [])
 
-    def test_automatic_timestamp_must_be_within_the_youtube_duration(self):
+    def test_automatic_drafts_never_use_model_timestamps(self):
         from draft_generator import generate_drafts
 
         video = dict(MATERIAL, video_id="mk5P0OuN4bM", captions=[], duration_seconds=2382)
-        for seconds in (2381, 2382, 3340):
+        for seconds in (61, 3340, None):
             with self.subTest(seconds=seconds):
                 def generate(prompt, media, schema, **_kwargs):
-                    self.assertEqual(media["duration_seconds"], 2382)
-                    self.assertEqual(schema["properties"]["evidence"]["properties"]["start_seconds"]["maximum"], 2381)
-                    return dict(READY, evidence={"quote": "대화가 어렵네요.", "start_seconds": seconds}, drafts=[READY["draft"]])
+                    self.assertEqual(schema["properties"]["evidence"]["required"], ["quote"])
+                    return dict(READY, evidence={"quote": "대화가 어렵네요.", "start_seconds": seconds},
+                                drafts=["01:01 " + READY["draft"]])
 
                 result = generate_drafts(video, generate, video_evidence=True)
-                if seconds == 2381:
-                    self.assertEqual(result["evidence"]["timestamp"], "39:41")
-                else:
-                    self.assertEqual(result["status"], "needs_review")
-                    self.assertIsNone(result["evidence"])
-                    self.assertEqual(result["drafts"], [])
-                    self.assertIn("영상 길이", result["reason"])
+                self.assertEqual(result["status"], "ready")
+                self.assertIsNone(result["evidence"]["start_seconds"])
+                self.assertNotIn("timestamp", result["evidence"])
+                self.assertEqual(result["drafts"], [READY["draft"]])
 
-    def test_automatic_analysis_waits_for_a_known_duration(self):
+    def test_automatic_analysis_can_generate_without_a_known_duration(self):
         from draft_generator import generate_drafts
 
-        with patch("gemini_api.urlopen") as send:
-            result = generate_drafts(dict(MATERIAL, video_id="mk5P0OuN4bM", captions=[]), video_evidence=True)
-            send.assert_not_called()
-        self.assertEqual(result["status"], "needs_review")
-        self.assertIsNone(result["evidence"])
+        response = dict(READY, evidence={"quote": READY["evidence"]["quote"]}, drafts=[READY["draft"]])
+        result = generate_drafts(dict(MATERIAL, video_id="mk5P0OuN4bM", captions=[]),
+                                 lambda *_args, **_kwargs: response, video_evidence=True)
+        self.assertEqual(result["status"], "ready")
+        self.assertIsNone(result["evidence"]["start_seconds"])
 
     def test_youtube_duration_supports_short_and_day_long_videos(self):
         from youtube_discovery import duration_in_seconds
