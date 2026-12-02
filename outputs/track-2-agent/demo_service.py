@@ -23,7 +23,7 @@ class DemoClient:
             headers={"Content-Type": "application/json"},
         )
         try:
-            with urlopen(request, timeout=110 if operation == "drafts" else 75) as response:
+            with urlopen(request, timeout=60 if operation == "drafts" else 75) as response:
                 result = json.loads(response.read(256_000))
             if not isinstance(result, dict):
                 raise ValueError
@@ -38,5 +38,9 @@ class DemoClient:
             if isinstance(message, str):
                 raise DemoError(message) from None
             raise DemoError(f"심사 서버가 요청을 처리하지 못했습니다(HTTP {error.code}).") from None
+        except TimeoutError:
+            message = ("초안 생성 응답이 늦어지고 있습니다. 자막을 직접 입력하거나 나중에 다시 시도해 주세요."
+                       if operation == "drafts" else "심사 서버 응답이 늦어지고 있습니다. 잠시 뒤 다시 시도해 주세요.")
+            raise DemoError(message) from None
         except (URLError, OSError, ValueError):
             raise DemoError("심사 서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.") from None

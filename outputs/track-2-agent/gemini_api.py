@@ -20,7 +20,7 @@ def generate_gemini(prompt, material, schema, *, api_key=None, video_url=None):
 
     parts = [{"text": json.dumps(material, ensure_ascii=False)}]
     if video_url:
-        parts.insert(0, {"fileData": {"fileUri": video_url}})
+        parts.insert(0, {"fileData": {"fileUri": video_url}, "videoMetadata": {"fps": 0.25}})
     payload = {
         "systemInstruction": {"parts": [{"text": prompt}]},
         "contents": [{"role": "user", "parts": parts}],
@@ -32,6 +32,8 @@ def generate_gemini(prompt, material, schema, *, api_key=None, video_url=None):
     }
     if model == "gemini-3.5-flash-lite":
         payload["generationConfig"]["thinkingConfig"] = {"thinkingLevel": "MINIMAL"}
+    if video_url:
+        payload["generationConfig"]["mediaResolution"] = "MEDIA_RESOLUTION_LOW"
     request = Request(
         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -41,7 +43,7 @@ def generate_gemini(prompt, material, schema, *, api_key=None, video_url=None):
     request.add_unredirected_header("X-goog-api-key", key)
 
     try:
-        with urlopen(request, timeout=90 if video_url else 45) as response:
+        with urlopen(request, timeout=45) as response:
             result = json.load(response)
     except HTTPError as error:
         detail = {
@@ -54,7 +56,9 @@ def generate_gemini(prompt, material, schema, *, api_key=None, video_url=None):
         }.get(error.code, "잠시 후 다시 시도해 주세요.")
         raise GeminiError(f"Gemini 요청 실패 (HTTP {error.code}). {detail}") from None
     except TimeoutError:
-        raise GeminiError("Gemini가 제한 시간 안에 응답하지 않았습니다. 잠시 뒤 다시 시도해 주세요.") from None
+        message = ("영상 발화 분석이 오래 걸립니다. 자막을 직접 입력하거나 나중에 다시 시도해 주세요."
+                   if video_url else "Gemini가 제한 시간 안에 응답하지 않았습니다. 잠시 뒤 다시 시도해 주세요.")
+        raise GeminiError(message) from None
     except URLError:
         raise GeminiError("Gemini에 연결하지 못했습니다. 네트워크를 확인해 주세요.") from None
     except (json.JSONDecodeError, UnicodeDecodeError):

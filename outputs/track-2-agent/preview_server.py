@@ -199,7 +199,7 @@ class PreviewHandler(SimpleHTTPRequestHandler):
                 if result is None or request["refresh"]:
                     if self.server.demo:
                         data = {"transcript": request["transcript"]} if transcript_key not in ("", "video") else {}
-                        result = self.server.demo.request("drafts", video_id=video_id, **data)
+                        result = self.server.demo.request("drafts", video_id=video_id, refresh=request["refresh"], **data)
                     else:
                         result = generate_drafts(video, video_evidence=video_evidence)
                     if result["status"] == "ready":

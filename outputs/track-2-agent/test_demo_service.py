@@ -1,6 +1,7 @@
 import json
 import os
 import unittest
+from collections import OrderedDict
 from http.client import HTTPConnection
 from threading import Thread
 from unittest.mock import patch
@@ -22,6 +23,24 @@ class DemoServiceTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(result["status"], "ready")
         self.assertEqual(generate.call_args.args[0]["video_id"], "_Y2_l5AIMTE")
+
+    @patch("api.demo.lookup_video", return_value={"video_id": "newvid00001", "needs_transcript": True})
+    @patch("api.demo.generate_drafts")
+    def test_demo_reuses_video_analysis_until_refresh_or_expiry(self, generate, lookup):
+        results = [{"status": "ready", "drafts": [value]} for value in ("처음", "다시 생성", "만료 뒤", "이전 앱")]
+        generate.side_effect = results
+        request = {"operation": "drafts", "video_id": "newvid00001", "refresh": False}
+        with patch.dict(os.environ, DEMO_ENV), patch("api.demo.automatic_drafts", OrderedDict()), \
+                patch("api.demo.monotonic", return_value=100) as clock:
+            self.assertEqual(dispatch(request), (200, results[0]))
+            self.assertEqual(dispatch(request), (200, results[0]))
+            self.assertEqual(lookup.call_count, 1)
+            self.assertEqual(dispatch({**request, "refresh": True}), (200, results[1]))
+            self.assertEqual(dispatch(request), (200, results[1]))
+            clock.return_value = 1800
+            self.assertEqual(dispatch(request), (200, results[2]))
+            self.assertEqual(dispatch({"operation": "drafts", "video_id": "newvid00001"}), (200, results[3]))
+        self.assertEqual(generate.call_count, 4)
 
     @patch("api.demo.generate_drafts")
     def test_demo_rejects_arbitrary_prompts_and_non_video_ids(self, generate):
@@ -65,7 +84,7 @@ class DemoServiceTests(unittest.TestCase):
                 thread.join()
         open_url.assert_called_once()
         self.assertEqual(json.loads(open_url.call_args.args[0].data),
-                         {"operation": "drafts", "video_id": "_Y2_l5AIMTE"})
+                         {"operation": "drafts", "video_id": "_Y2_l5AIMTE", "refresh": False})
 
     @patch("api.demo.generate_drafts")
     def test_demo_with_missing_server_keys_calls_no_provider(self, generate):

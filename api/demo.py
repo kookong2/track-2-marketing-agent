@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler
 from ipaddress import ip_address
 from pathlib import Path
@@ -18,6 +19,10 @@ from youtube_discovery import (MAX_TRANSCRIPT, VIDEO_ID, VIDEOS, VideoDiscovery,
 
 discovery = VideoDiscovery()
 INVALID = (400, {"error": "올바른 영상 요청이 필요합니다."})
+automatic_drafts = OrderedDict()
+automatic_drafts_lock = Lock()
+DRAFT_CACHE_SECONDS = 600
+DRAFT_CACHE_LIMIT = 64
 
 
 class DemoRateLimit:
@@ -44,6 +49,23 @@ class DemoRateLimit:
 rate_limit = DemoRateLimit()
 
 
+def cached_analysis(video_id):
+    with automatic_drafts_lock:
+        entry = automatic_drafts.pop(video_id, None)
+        if entry is None or entry[0] <= monotonic():
+            return None
+        automatic_drafts[video_id] = entry
+        return entry[1]
+
+
+def remember_analysis(video_id, result):
+    with automatic_drafts_lock:
+        automatic_drafts[video_id] = (monotonic() + DRAFT_CACHE_SECONDS, result)
+        automatic_drafts.move_to_end(video_id)
+        if len(automatic_drafts) > DRAFT_CACHE_LIMIT:
+            automatic_drafts.popitem(last=False)
+
+
 def dispatch(request):
     operation = request.get("operation")
     if operation == "recommend":
@@ -53,8 +75,10 @@ def dispatch(request):
             return INVALID
     elif operation in ("video", "drafts"):
         video_id = request.get("video_id")
-        allowed = {"operation", "video_id", "transcript"} if operation == "drafts" else {"operation", "video_id"}
+        allowed = {"operation", "video_id", "transcript", "refresh"} if operation == "drafts" else {"operation", "video_id"}
         if set(request) - allowed or not isinstance(video_id, str) or not VIDEO_ID.fullmatch(video_id):
+            return INVALID
+        if "refresh" in request and type(request["refresh"]) is not bool:
             return INVALID
     else:
         return INVALID
@@ -78,6 +102,11 @@ def dispatch(request):
     try:
         if operation == "recommend":
             return 200, {"video": discovery.recommend(set(seen) | VIDEOS.keys())}
+        cacheable = operation == "drafts" and "refresh" in request and captions is None
+        if cacheable and not request["refresh"]:
+            cached = cached_analysis(video_id)
+            if cached is not None:
+                return 200, cached
         video = VIDEOS.get(video_id) or lookup_video(video_id)
         if not video:
             return 404, {"error": "한국에서 볼 수 있는 공개 유튜브 영상인지 확인해 주세요."}
@@ -85,7 +114,11 @@ def dispatch(request):
             return 200, {"video": {key: value for key, value in video.items() if key != "captions"}}
         if video.get("needs_transcript") and captions:
             video = {**video, "captions": captions}
-        return 200, generate_drafts(video, video_evidence=bool(video.get("needs_transcript") and captions is None))
+        video_evidence = bool(video.get("needs_transcript") and captions is None)
+        result = generate_drafts(video, video_evidence=video_evidence)
+        if cacheable and video_evidence and result["status"] == "ready":
+            remember_analysis(video_id, result)
+        return 200, result
     except (GeminiError, YouTubeError) as error:
         return 502, {"error": str(error)}
 

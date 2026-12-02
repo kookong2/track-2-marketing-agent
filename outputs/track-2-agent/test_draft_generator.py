@@ -240,6 +240,9 @@ class DraftGeneratorTests(unittest.TestCase):
                     send.assert_called_once()
                     parts = json.loads(send.call_args.args[0].data)["contents"][0]["parts"]
                     self.assertEqual(parts[0]["fileData"]["fileUri"], "https://www.youtube.com/watch?v=newvid00001")
+                    self.assertEqual(parts[0]["videoMetadata"], {"fps": 0.25})
+                    config = json.loads(send.call_args.args[0].data)["generationConfig"]
+                    self.assertEqual(config["mediaResolution"], "MEDIA_RESOLUTION_LOW")
                     self.assertEqual(request(video_id=found["video_id"], transcript="")[0], 400)
                     self.assertEqual(request(video_id=found["video_id"], refresh=True)[0], 200)
                     self.assertEqual(send.call_count, 2)
