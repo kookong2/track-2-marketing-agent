@@ -2,7 +2,9 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Reflection;
 using System.Threading.Tasks;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -22,6 +24,8 @@ namespace Track2MarketingAgent
 
     internal sealed class Dashboard : Form
     {
+        private readonly Version version = Version.Parse(Assembly.GetExecutingAssembly().GetName().Version.ToString(3));
+        private readonly JavaScriptSerializer json = new JavaScriptSerializer();
         private readonly WebView2 view = new WebView2 { Dock = DockStyle.Fill };
         private readonly Label startup = new Label
         {
@@ -30,6 +34,7 @@ namespace Track2MarketingAgent
             TextAlign = ContentAlignment.MiddleCenter,
         };
         private Process server;
+        private bool updating;
 
         public Dashboard()
         {
@@ -71,8 +76,17 @@ namespace Track2MarketingAgent
                 };
                 core.NavigationCompleted += (_, navigation) =>
                 {
-                    if (navigation.IsSuccess) startup.Hide();
+                    if (navigation.IsSuccess)
+                    {
+                        startup.Hide();
+                        core.PostWebMessageAsJson(json.Serialize(new { type = "app-version", version = version.ToString() }));
+                    }
                     else startup.Text = "대시보드를 불러오지 못했습니다. 앱을 닫고 다시 열어 주세요.";
+                };
+                core.WebMessageReceived += async (_, message) =>
+                {
+                    if (message.Source == address.AbsoluteUri && message.WebMessageAsJson == "\"check-version-update\"")
+                        await CheckForUpdate(core);
                 };
                 view.Source = address;
             }
@@ -88,6 +102,72 @@ namespace Track2MarketingAgent
                 StopLocalServer();
                 startup.Text = "대시보드를 시작하지 못했습니다. 앱을 닫고 다시 열어 주세요.";
             }
+        }
+
+        private async Task CheckForUpdate(CoreWebView2 core)
+        {
+            if (updating || IsDisposed) return;
+            updating = true;
+            string file = null;
+            var installerStarted = false;
+            try
+            {
+                ReportUpdate(core, true, "업데이트 확인 중…");
+                var release = await ReleaseUpdate.CheckAsync(version);
+                if (IsDisposed) return;
+                if (release == null)
+                {
+                    ReportUpdate(core, false, $"v{version}에서 설치할 새 버전이 없습니다.");
+                    return;
+                }
+
+                ReportUpdate(core, true, $"v{release.Version} 다운로드 중…");
+                file = Path.Combine(Path.GetTempPath(), $"Track2MarketingAgent-{release.Version}-{Guid.NewGuid():N}.msi");
+                await release.DownloadAsync(file);
+                if (IsDisposed) return;
+                var choice = MessageBox.Show(this, $"v{release.Version} 설치 파일을 확인했습니다.\n\n설치를 시작하면 앱이 닫힙니다. 지금 설치하시겠습니까?",
+                                             "버전 업데이트", MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button2);
+                if (choice != DialogResult.Yes)
+                {
+                    ReportUpdate(core, false, "설치를 취소했습니다.");
+                    return;
+                }
+
+                var setup = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "msiexec.exe"), $"/i \"{file}\" /norestart")
+                {
+                    UseShellExecute = false,
+                };
+                using (var installer = Process.Start(setup))
+                {
+                    if (installer == null) throw new InvalidOperationException("Windows Installer did not start.");
+                    installerStarted = true;
+                }
+                Close();
+            }
+            catch (InvalidDataException)
+            {
+                ReportUpdate(core, false, "업데이트 파일을 확인할 수 없습니다. 잠시 뒤 다시 시도해 주세요.");
+            }
+            catch (Exception)
+            {
+                ReportUpdate(core, false, "업데이트를 진행하지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.");
+            }
+            finally
+            {
+                updating = false;
+                if (!installerStarted && file != null)
+                {
+                    try { File.Delete(file); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+            }
+        }
+
+        private void ReportUpdate(CoreWebView2 core, bool busy, string message)
+        {
+            if (!IsDisposed)
+                core.PostWebMessageAsJson(json.Serialize(new { type = "update-status", busy, message }));
         }
 
         private async Task<Uri> StartLocalServer(string history)

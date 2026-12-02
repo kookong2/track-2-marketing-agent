@@ -58,6 +58,8 @@
   .panel { padding:10px 12px; }
   .row { display:flex; justify-content:space-between; gap:4px 10px; align-items:center; flex-wrap:wrap; margin-bottom:6px; }
   .app-heading, .draft-actions { margin-bottom:0; }
+  .app-updates { margin:0; justify-content:flex-end; }
+  #update-status { flex-basis:100%; }
   .field { font-size:14px; font-weight:700; color:var(--muted); }
   #issue { font-weight:700; margin:2px 0 8px; }
   .excerpt, .draft { border:1px solid var(--line); border-radius:5px; padding:6px 12px; overflow-wrap:anywhere; }
@@ -130,7 +132,11 @@
   <main>
     <header class="row app-heading">
       <h1>유튜브 댓글 대시보드</h1>
-      <span class="badge">모의 실행</span>
+      <div class="row app-updates" id="app-updates" hidden>
+        <span class="sub" id="app-version" aria-label="현재 버전"></span>
+        <button id="check-update" class="recommend-button" aria-describedby="update-status">버전 업데이트</button>
+      </div>
+      <p class="sub" id="update-status" role="status" hidden></p>
     </header>
     <div class="workspace">
 
@@ -259,6 +265,26 @@
   const seenKey = 'track2-seen-videos';
   let video, lastTranscript;
   let drafts = [], draftChoice = 0, recommending = false, generating = false, posting = false, testingInput = false;
+  let updatePending = false;
+  const desktop = window.chrome?.webview;
+  if (desktop) {
+    desktop.addEventListener('message', ({data}) => {
+      if (data.type === 'app-version') {
+        text('app-version', `v${data.version}`);
+        $('app-updates').hidden = false;
+      } else if (data.type === 'update-status') {
+        updatePending = data.busy;
+        $('update-status').hidden = !data.message;
+        text('update-status', data.message);
+        updateControls();
+      }
+    });
+    $('check-update').addEventListener('click', () => {
+      updatePending = true;
+      updateControls();
+      desktop.postMessage('check-version-update');
+    });
+  }
 
   function readSeenVideos() {
     try {
@@ -279,6 +305,7 @@
   function updateControls() {
     const posted = postedDrafts.has(video?.video_id);
     const busy = recommending || generating || posting || testingInput;
+    $('check-update').disabled = updatePending || busy;
     $('recommend-video').disabled = $('import-video').disabled = $('select-video').disabled = busy;
     $('post').disabled = !drafts.length || busy || posted || postedDrafts.size >= 10;
     $('draft-choices').disabled = $('regenerate').disabled = $('caption-manual').disabled = busy || posted;

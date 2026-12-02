@@ -18,3 +18,4 @@ outputs/track-2-prototype/design-qa.md
 work/*
 !work/build_windows_release.py
 !work/check_track2_prototype.cjs
+!work/check_release_updates.ps1

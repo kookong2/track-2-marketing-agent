@@ -7,6 +7,12 @@ const { enterDraft } = require('../outputs/track-2-agent/chrome_comment_input.cj
   const errors = [];
   try {
     const page = await browser.newPage({ viewport: { width: 1320, height: 700 } });
+    await page.addInitScript(() => {
+      const desktop = new EventTarget();
+      desktop.sent = [];
+      desktop.postMessage = message => desktop.sent.push(message);
+      Object.defineProperty(window.chrome, 'webview', {value:desktop});
+    });
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
     await page.route('https://www.youtube-nocookie.com/**', route => route.fulfill({ contentType:'text/html', body:'<title>Player fixture</title>' }));
@@ -74,6 +80,19 @@ const { enterDraft } = require('../outputs/track-2-agent/chrome_comment_input.cj
     const firstVideo = page.getByRole('radio', { name: /앱 첫 실행에서 추천한 연애 영상/ });
     await firstVideo.waitFor({timeout:5000});
     assert.deepEqual(searches, [{seen:[]}], 'opening the app automatically requests a live recommendation');
+    const desktopMessage = data => page.evaluate(message => {
+      window.chrome.webview.dispatchEvent(new MessageEvent('message', {data:message}));
+    }, data);
+    await desktopMessage({type:'app-version',version:'0.1.5'});
+    const updateButton = page.getByRole('button', {name:'버전 업데이트',exact:true});
+    assert.equal(await page.locator('#app-version').innerText(), 'v0.1.5');
+    await updateButton.click();
+    assert.deepEqual(await page.evaluate(() => window.chrome.webview.sent), ['check-version-update']);
+    assert.equal(await updateButton.isEnabled(), false);
+    await desktopMessage({type:'update-status',busy:false,message:'설치할 새 버전이 없습니다.'});
+    assert.equal(await page.locator('#update-status').innerText(), '설치할 새 버전이 없습니다.');
+    assert.equal(await updateButton.isEnabled(), true);
+    await desktopMessage({type:'update-status',busy:false,message:''});
 
     assert.equal(await page.locator('.workspace > section:visible').count(), 3);
     const [first, review, post] = await Promise.all([1, 2, 3].map(index => page.locator(`#screen-${index}`).boundingBox()));
