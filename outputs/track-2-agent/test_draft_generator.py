@@ -188,7 +188,7 @@ class DraftGeneratorTests(unittest.TestCase):
         self.assertEqual(result["evidence"]["source"], "caption")
         send.assert_called_once()
         self.assertEqual(generate_drafts(dict(MATERIAL, captions=[]), lambda *_: response)["drafts"], [])
-        self.assertEqual(generate_drafts(MATERIAL, lambda *_: dict(response, drafts=["짧은 문장"]))["drafts"], [])
+        self.assertEqual(generate_drafts(MATERIAL, lambda *_, **__: dict(response, drafts=["짧은 문장"]))["drafts"], [])
 
     def test_casual_tone_reuses_the_requested_video_clip(self):
         from draft_generator import generate_drafts
@@ -321,7 +321,9 @@ class DraftGeneratorTests(unittest.TestCase):
                     self.assertEqual(json.loads(response.read()), {"video": found})
                     self.assertIn("newvid00002", recommend.call_args.args[0])
                 def analyze_video(request, **_kwargs):
-                    metadata = json.loads(request.data)["contents"][0]["parts"][0]["videoMetadata"]
+                    metadata = json.loads(request.data)["contents"][0]["parts"][0].get("videoMetadata")
+                    if metadata is None:
+                        return gemini_response({"drafts": result["drafts"]})
                     return gemini_response(result if "startOffset" in metadata else {"candidate_seconds": [61]})
 
                 with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), \
@@ -343,8 +345,10 @@ class DraftGeneratorTests(unittest.TestCase):
                     config = json.loads(send.call_args.args[0].data)["generationConfig"]
                     self.assertEqual(config["mediaResolution"], "MEDIA_RESOLUTION_LOW")
                     self.assertEqual(request(video_id=found["video_id"], transcript="")[0], 400)
-                    self.assertEqual(request(video_id=found["video_id"], refresh=True)[0], 200)
-                    self.assertEqual(send.call_count, 4)
+                    self.assertEqual(request(video_id=found["video_id"], refresh=True), (200, draft))
+                    self.assertEqual(send.call_count, 3)
+                    rewrite_parts = json.loads(send.call_args.args[0].data)["contents"][0]["parts"]
+                    self.assertEqual(json.loads(rewrite_parts[0]["text"])["quote"], "Should I keep waiting?")
                 from_transcript = dict(result, evidence={"id": "s2", "quote": "Should I keep waiting?"})
                 with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), \
                         patch("gemini_api.urlopen", return_value=gemini_response(from_transcript)) as send:
@@ -379,7 +383,7 @@ class DraftGeneratorTests(unittest.TestCase):
         from draft_generator import generate_drafts
 
         video = dict(MATERIAL, video_id="mk5P0OuN4bM", captions=[], duration_seconds=2382)
-        for seconds, clip in ((61, (55, 75)), (3340, (0, 20)), (2381, (2375, 2382))):
+        for seconds, clip in ((61, (55, 75)), (3340, (794, 814)), (2381, (2375, 2382))):
             with self.subTest(seconds=seconds):
                 clipped = dict(READY, evidence={"quote": READY["evidence"]["quote"], "start_seconds": 3340},
                                drafts=["55:40 " + READY["draft"]])
@@ -430,6 +434,95 @@ class DraftGeneratorTests(unittest.TestCase):
                 self.assertEqual(result["status"], "needs_review")
                 self.assertEqual(result["drafts"], [])
                 self.assertIn("자막", result["reason"])
+
+    def test_transient_clip_error_tries_next_candidate_but_quota_error_stops(self):
+        from draft_generator import generate_drafts
+
+        video = dict(MATERIAL, video_id="newvid00001", captions=[], duration_seconds=2382)
+        for retryable in (True, False):
+            with self.subTest(retryable=retryable):
+                attempts = []
+
+                def generate(*_args, video_clip=None, **_kwargs):
+                    if video_clip is None:
+                        return {"candidate_seconds": [61, 180]}
+                    attempts.append(video_clip)
+                    if len(attempts) == 1:
+                        raise GeminiError("시간 초과" if retryable else "요청 한도", retryable=retryable)
+                    return dict(READY, drafts=[READY["draft"]])
+
+                if retryable:
+                    result = generate_drafts(video, generate, video_evidence=True)
+                    self.assertEqual(result["evidence"]["start_seconds"], 174)
+                    self.assertEqual(attempts, [(55, 75), (174, 194)])
+                else:
+                    with self.assertRaisesRegex(GeminiError, "요청 한도"):
+                        generate_drafts(video, generate, video_evidence=True)
+                    self.assertEqual(attempts, [(55, 75)])
+
+    def test_video_analysis_uses_relevant_chapter_when_no_scene_is_selected(self):
+        from draft_generator import generate_drafts
+        from youtube_discovery import video_card
+
+        video = video_card({"id": "newvid00001", "contentDetails": {"duration": "PT39M42S"}, "snippet": {
+            "title": "커플 이야기", "description": "00:00 오프닝\n00:30 후원 광고\n22:10 연애 갈등과 결혼\n42:00 결혼 뒷이야기",
+        }}, datetime.now(timezone.utc))
+        clips = []
+
+        def generate(*_args, video_clip=None, **_kwargs):
+            if video_clip is None:
+                return {"candidate_seconds": []}
+            clips.append(video_clip)
+            return dict(READY, drafts=[READY["draft"]])
+
+        result = generate_drafts(video, generate, video_evidence=True)
+        self.assertEqual(clips, [(1330, 1350)])
+        self.assertEqual(result["evidence"]["timestamp"], "22:10")
+
+    def test_unusable_caption_draft_is_rewritten_once_without_changing_evidence(self):
+        from draft_generator import generate_drafts
+
+        calls = []
+        corrected = "행복한데 굳이 결혼해야 하냐는 말 현실적이네. 붉은실 운명원에선 이런 온도차도 궁합으로 보나."
+
+        def generate(_prompt, material, _schema, **options):
+            calls.append((material, options))
+            if len(calls) == 1:
+                return dict(READY, drafts=["붉은실 운명원 궁합 풀이를 보면 두 사람도 결혼이 잘 될지 궁금해져요."])
+            return {"drafts": [corrected], "evidence": {"quote": "다른 발언", "start_seconds": 999}}
+
+        result = generate_drafts(MATERIAL, generate, tone="casual")
+        self.assertEqual(result["drafts"], ["00:42 " + corrected])
+        self.assertEqual(result["evidence"]["quote"], READY["evidence"]["quote"])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1][0]["quote"], READY["evidence"]["quote"])
+        self.assertNotIn("video_url", calls[1][1])
+
+    def test_video_regeneration_shares_grounding_across_tones_and_preserves_explicit_time(self):
+        from draft_generator import VideoEvidenceCache, generate_drafts
+
+        video = dict(MATERIAL, video_id="newvid00001", captions=[], duration_seconds=2382)
+        cache = VideoEvidenceCache()
+        calls = []
+        casual = "행복한데 굳이 결혼해야 하냐는 말 현실적이네. 붉은실 운명원에선 이런 온도차도 궁합으로 보나."
+
+        def generate(_prompt, _material, _schema, **kwargs):
+            calls.append(kwargs)
+            if kwargs.get("video_clip"):
+                return dict(READY, drafts=[READY["draft"]])
+            if kwargs.get("video_url"):
+                return {"candidate_seconds": [61]}
+            return {"drafts": [casual]}
+
+        first = generate_drafts(video, generate, video_evidence=True, evidence_cache=cache)
+        second = generate_drafts(video, generate, video_evidence=True, tone="casual",
+                                 start_seconds=55, evidence_cache=cache)
+        third = generate_drafts(video, generate, video_evidence=True, evidence_cache=cache)
+        self.assertEqual(first["evidence"], second["evidence"])
+        self.assertEqual(first["evidence"], third["evidence"])
+        self.assertEqual(second["drafts"], ["00:55 " + casual])
+        self.assertEqual([call.get("video_clip") for call in calls], [None, (55, 75), None, None])
+        self.assertEqual(sum("video_url" in call for call in calls), 2)
 
     def test_youtube_duration_supports_short_and_day_long_videos(self):
         from youtube_discovery import duration_in_seconds
@@ -564,6 +657,7 @@ class DraftGeneratorTests(unittest.TestCase):
                 generate_gemini("prompt", MATERIAL, {}, api_key="test-key")
         self.assertNotIn("secret-response", str(raised.exception))
         self.assertNotIn("test-key", str(raised.exception))
+        self.assertFalse(raised.exception.retryable)
         send.assert_called_once()
 
     def test_empty_gemini_result_is_reported(self):

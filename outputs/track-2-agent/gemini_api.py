@@ -6,10 +6,12 @@ from urllib.request import Request, urlopen
 
 
 class GeminiError(RuntimeError):
-    pass
+    def __init__(self, message, *, retryable=False):
+        super().__init__(message)
+        self.retryable = retryable
 
 
-def generate_gemini(prompt, material, schema, *, api_key=None, video_url=None, video_clip=None):
+def generate_gemini(prompt, material, schema, *, api_key=None, video_url=None, video_clip=None, timeout=None):
     key = (api_key if api_key is not None else os.getenv("GEMINI_API_KEY", "")).strip()
     if not key:
         raise GeminiError("GEMINI_API_KEY를 환경 변수에 설정해 주세요. 키 없이 확인하려면 --preview를 사용하세요.")
@@ -46,7 +48,8 @@ def generate_gemini(prompt, material, schema, *, api_key=None, video_url=None, v
     )
     request.add_unredirected_header("X-goog-api-key", key)
 
-    timeout = 9 if video_clip is not None else 32 if video_url else 45
+    if timeout is None:
+        timeout = 9 if video_clip is not None else 32 if video_url else 45
     try:
         with urlopen(request, timeout=timeout) as response:
             result = json.load(response)
@@ -59,13 +62,14 @@ def generate_gemini(prompt, material, schema, *, api_key=None, video_url=None, v
             429: "요청 한도에 도달했습니다. AI Studio에서 프로젝트 한도를 확인해 주세요.",
             503: "Gemini 모델을 일시적으로 사용할 수 없습니다. 잠시 뒤 다시 시도해 주세요.",
         }.get(error.code, "잠시 후 다시 시도해 주세요.")
-        raise GeminiError(f"Gemini 요청 실패 (HTTP {error.code}). {detail}") from None
+        raise GeminiError(f"Gemini 요청 실패 (HTTP {error.code}). {detail}",
+                          retryable=error.code in (500, 502, 503, 504)) from None
     except TimeoutError:
         message = ("영상 발화 분석이 오래 걸립니다. 자막을 직접 입력하거나 나중에 다시 시도해 주세요."
                    if video_url else "Gemini가 제한 시간 안에 응답하지 않았습니다. 잠시 뒤 다시 시도해 주세요.")
-        raise GeminiError(message) from None
+        raise GeminiError(message, retryable=True) from None
     except URLError:
-        raise GeminiError("Gemini에 연결하지 못했습니다. 네트워크를 확인해 주세요.") from None
+        raise GeminiError("Gemini에 연결하지 못했습니다. 네트워크를 확인해 주세요.", retryable=True) from None
     except (json.JSONDecodeError, UnicodeDecodeError):
         raise GeminiError("Gemini 응답을 JSON으로 읽을 수 없습니다.") from None
 

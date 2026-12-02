@@ -23,7 +23,7 @@ class DemoClient:
             headers={"Content-Type": "application/json"},
         )
         try:
-            with urlopen(request, timeout=60 if operation == "drafts" else 75) as response:
+            with urlopen(request, timeout=75) as response:
                 result = json.loads(response.read(256_000))
             if not isinstance(result, dict):
                 raise ValueError

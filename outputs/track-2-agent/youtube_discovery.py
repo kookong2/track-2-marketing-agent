@@ -116,14 +116,32 @@ def duration_in_seconds(duration):
 def video_card(item, published):
     snippet = item["snippet"]
     views = item.get("statistics", {}).get("viewCount", "")
-    return {
+    duration = duration_in_seconds(item.get("contentDetails", {}).get("duration"))
+    chapters = []
+    if duration is not None:
+        for line in snippet.get("description", "").splitlines():
+            match = CUE.fullmatch(line.strip())
+            if not match or not match[2]:
+                continue
+            title = HASHTAG.sub("", match[2])
+            if not (RELATIONSHIP.search(title) or RELATIONSHIP_CONTEXT.search(title) or COMPATIBILITY.search(title)):
+                continue
+            seconds = timestamp_seconds(match[1])
+            if 0 < seconds < duration and seconds not in chapters:
+                chapters.append(seconds)
+                if len(chapters) == 4:
+                    break
+    card = {
         "video_id": item["id"], "title": snippet["title"], "channel": snippet.get("channelTitle", ""),
         "published": published.astimezone(KST).strftime("%Y.%m.%d"),
         "caption_language": "", "excerpt_start": 0, "needs_transcript": True,
         "view_count": int(views) if isinstance(views, str) and views.isdecimal() else 0,
-        "duration_seconds": duration_in_seconds(item.get("contentDetails", {}).get("duration")),
+        "duration_seconds": duration,
         "embeddable": item.get("status", {}).get("embeddable") is True,
     }
+    if chapters:
+        card["chapter_seconds"] = chapters
+    return card
 
 
 def lookup_video(video_id):
@@ -230,6 +248,10 @@ class VideoDiscovery:
         self.pages[query] = page.get("nextPageToken")
 
 
+def timestamp_seconds(timestamp):
+    return sum(int(part) * 60**index for index, part in enumerate(reversed(timestamp.split(":"))))
+
+
 def parse_transcript(transcript):
     captions = []
     seconds = None
@@ -242,7 +264,7 @@ def parse_transcript(transcript):
         if match:
             if lines:
                 captions.append({"id": f"s{len(captions) + 1}", "start_seconds": seconds, "text": " ".join(lines)})
-            seconds = sum(int(part) * 60**i for i, part in enumerate(reversed(match[1].split(":"))))
+            seconds = timestamp_seconds(match[1])
             lines = [match[2]] if match[2] else []
         else:
             lines.append(line)

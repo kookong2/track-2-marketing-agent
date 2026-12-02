@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from chrome_comment_input import ChromeCommentInput
 from demo_service import DemoClient, DemoError
-from draft_generator import draft_options, generate_drafts
+from draft_generator import VideoEvidenceCache, draft_options, generate_drafts
 from gemini_api import GeminiError
 from youtube_discovery import (KST, MAX_TRANSCRIPT, VIDEO_ID, VIDEOS, VideoDiscovery, YouTubeError,
                                lookup_video, parse_transcript, video_id_from_url)
@@ -359,7 +359,8 @@ class PreviewHandler(SimpleHTTPRequestHandler):
                             data["start_seconds"] = start
                         result = self.server.demo.request("drafts", video_id=video_id, refresh=request["refresh"], tone=tone, **data)
                     else:
-                        result = generate_drafts(video, video_evidence=video_evidence, tone=tone, start_seconds=start)
+                        result = generate_drafts(video, video_evidence=video_evidence, tone=tone, start_seconds=start,
+                                                 evidence_cache=self.server.video_evidence_cache)
                     if result["status"] == "ready":
                         self.server.drafts[cache_key] = result
         except (DemoError, GeminiError) as error:
@@ -371,6 +372,7 @@ class PreviewHandler(SimpleHTTPRequestHandler):
 class PreviewServer(ThreadingHTTPServer):
     def __init__(self, port, demo_url=None, recommendation_history=None):
         self.drafts = {}
+        self.video_evidence_cache = VideoEvidenceCache()
         self.discovered = {}
         self.discovery = VideoDiscovery()
         self.draft_lock = Lock()

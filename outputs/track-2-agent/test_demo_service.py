@@ -59,7 +59,7 @@ class DemoServiceTests(unittest.TestCase):
     @patch("api.demo.lookup_video", return_value={"video_id": "newvid00001", "needs_transcript": True})
     @patch("api.demo.generate_drafts")
     def test_demo_draft_cache_distinguishes_tones_and_requested_times(self, generate, _lookup):
-        generate.side_effect = lambda _video, **kwargs: {"status": "ready", "drafts": [kwargs]}
+        generate.side_effect = lambda _video, evidence_cache, **kwargs: {"status": "ready", "drafts": [kwargs]}
         request = {"operation": "drafts", "video_id": "newvid00001", "refresh": False}
         with patch.dict(os.environ, DEMO_ENV), patch("api.demo.automatic_drafts", OrderedDict()):
             for tone, start in (("plain", None), ("casual", None), ("casual", 12)):

@@ -11,7 +11,7 @@ from time import monotonic
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "outputs" / "track-2-agent"))
 
-from draft_generator import draft_options, generate_drafts
+from draft_generator import VideoEvidenceCache, draft_options, generate_drafts
 from gemini_api import GeminiError
 from youtube_discovery import (MAX_TRANSCRIPT, VIDEO_ID, VIDEOS, VideoDiscovery,
                                YouTubeError, lookup_video, parse_transcript)
@@ -21,6 +21,7 @@ discovery = VideoDiscovery()
 INVALID = (400, {"error": "올바른 영상 요청이 필요합니다."})
 automatic_drafts = OrderedDict()
 automatic_drafts_lock = Lock()
+video_evidence_cache = VideoEvidenceCache()
 DRAFT_CACHE_SECONDS = 600
 DRAFT_CACHE_LIMIT = 64
 
@@ -122,7 +123,8 @@ def dispatch(request):
         if video.get("needs_transcript") and captions:
             video = {**video, "captions": captions}
         video_evidence = bool(video.get("needs_transcript") and captions is None)
-        result = generate_drafts(video, video_evidence=video_evidence, tone=tone, start_seconds=start)
+        result = generate_drafts(video, video_evidence=video_evidence, tone=tone, start_seconds=start,
+                                 evidence_cache=video_evidence_cache)
         if cacheable and video_evidence and result["status"] == "ready":
             remember_analysis(cache_key, result)
         return 200, result
